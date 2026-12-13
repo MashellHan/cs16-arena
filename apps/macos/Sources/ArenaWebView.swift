@@ -26,17 +26,23 @@ final class ArenaWebView: WKWebView {
             return super.performKeyEquivalent(with: event)
         }
 
-        // Intercept Esc / Tab / Ctrl+key / Option+key so AppKit does not beep or steal focus
+        // Forward Escape & Tab directly to JS without triggering NSBeep or exiting fullscreen
         if event.keyCode == 53 { // Escape
-            forwardKeyToJS(event, type: "keydown")
-            onNativeEscapePressed?()
+            if !event.isARepeat {
+                forwardKeyToJS(event, type: "keydown")
+                onNativeEscapePressed?()
+            }
             return true
         }
         if event.keyCode == 48 { // Tab
-            forwardKeyToJS(event, type: "keydown")
+            if !event.isARepeat {
+                forwardKeyToJS(event, type: "keydown")
+            }
             return true
         }
 
+        // Note: Do NOT swallow Ctrl+key in performKeyEquivalent, otherwise WKWebView never receives Ctrl+W/A/S/D keydown!
+        // Instead let WKWebView handle normal keyDown and silence NSBeep via noResponder/cancelOperation.
         return super.performKeyEquivalent(with: event)
     }
 
@@ -48,13 +54,22 @@ final class ArenaWebView: WKWebView {
             }
             return
         }
+        if event.keyCode == 48 { // Tab: prevent macOS focus ring shift; forward to web scoreboard
+            if !event.isARepeat {
+                forwardKeyToJS(event, type: "keydown")
+            }
+            return
+        }
 
-        // Forward directly to JS and swallow AppKit default handling to prevent NSBeep()
         super.keyDown(with: event)
     }
 
     override func keyUp(with event: NSEvent) {
         if event.keyCode == 53 {
+            forwardKeyToJS(event, type: "keyup")
+            return
+        }
+        if event.keyCode == 48 {
             forwardKeyToJS(event, type: "keyup")
             return
         }

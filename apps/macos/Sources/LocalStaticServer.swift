@@ -154,6 +154,10 @@ final class LocalStaticServer {
 
         guard FileManager.default.fileExists(atPath: targetURL.path, isDirectory: &isDir), !isDir.boolValue,
               let fileData = try? Data(contentsOf: targetURL) else {
+            if relativePath == "favicon.ico" {
+                sendResponse(status: "204 No Content", contentType: "image/x-icon", body: Data(), contentLengthOverride: 0, on: connection)
+                return
+            }
             sendResponse(status: "404 Not Found", contentType: "text/plain; charset=utf-8", body: Data("Not Found".utf8), on: connection)
             return
         }
