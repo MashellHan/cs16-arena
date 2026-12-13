@@ -1,0 +1,9 @@
+node_modules/
+dist/
+apps/web/dist/
+packages/shared/dist/
+apps/macos/.build/
+apps/macos/Resources/web/
+*.tsbuildinfo
+.DS_Store
+*.log

@@ -1,0 +1,135 @@
+import './style.css';
+import { SynthAudioEngine } from './audio/soundEngine';
+import { BasicPhysicsEngine } from './engine/mapAndPhysics';
+import { ArenaRenderer } from './engine/renderer';
+import { MatchEngine } from './gameplay/matchEngine';
+import { InputController } from './input/inputController';
+import { GameHud } from './ui/hud';
+
+const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
+const hudRoot = document.getElementById('hud-root') as HTMLElement;
+
+const physics = new BasicPhysicsEngine();
+const renderer = new ArenaRenderer(canvas, physics.getMap());
+const audio = new SynthAudioEngine();
+const match = new MatchEngine(physics);
+
+let input: InputController;
+
+const hud = new GameHud({
+  onStartMatch: (team, difficulty, botsPerTeam) => {
+    void audio.unlock();
+    match.startMatch({ playerTeam: team, difficulty, botsPerTeam });
+    const player = match.getSnapshot().actors.find((a) => a.isPlayer);
+    if (player) input.setLookAngles(player.yaw, player.pitch);
+    input.setMenuOpen(false);
+    input.requestPointerLock();
+  },
+  onResume: () => {
+    match.setPauseMenuOpen(false);
+    input.setMenuOpen(false);
+    input.requestPointerLock();
+  },
+  onRestart: () => {
+    match.restartMatch();
+    const player = match.getSnapshot().actors.find((a) => a.isPlayer);
+    if (player) input.setLookAngles(player.yaw, player.pitch);
+    input.setMenuOpen(false);
+    input.requestPointerLock();
+  },
+  onBuyWeapon: (weaponId) => {
+    const res = match.buyWeapon(weaponId);
+    if (res.ok) audio.play({ type: 'buy_item' });
+  },
+  onBuyEquipment: (item) => {
+    const res = match.buyEquipment(item);
+    if (res.ok) audio.play({ type: 'buy_item' });
+  },
+  onCloseBuyMenu: () => {
+    match.toggleBuyMenu(false);
+    input.setMenuOpen(false);
+    input.requestPointerLock();
+  },
+  onSwitchTeam: (team) => {
+    match.setPlayerTeam(team);
+  },
+  onChangeDifficulty: (diff) => {
+    match.setDifficulty(diff);
+  },
+  onChangeBotCount: (count) => {
+    match.updateSettings({ botsPerTeam: count });
+  },
+});
+
+input = new InputController(canvas, {
+  onSelectSlot: (slot) => match.selectSlot(slot),
+  onQuickSwitch: () => match.quickSwitchSlot(),
+  onCycleSlot: (delta) => match.cycleSlot(delta),
+  onToggleBuyMenu: () => {
+    const snap = match.getSnapshot();
+    if (snap.phase === 'LOBBY') return;
+    match.toggleBuyMenu();
+    const open = match.getSnapshot().buyMenuOpen;
+    input.setMenuOpen(open || match.getSnapshot().pauseMenuOpen);
+    if (open) input.exitPointerLock();
+    else input.requestPointerLock();
+  },
+  onScoreboardChange: (open) => match.setScoreboardOpen(open),
+  onTogglePauseMenu: () => {
+    const snap = match.getSnapshot();
+    if (snap.phase === 'LOBBY') return;
+    if (snap.buyMenuOpen) {
+      match.toggleBuyMenu(false);
+      input.setMenuOpen(false);
+      input.requestPointerLock();
+      return;
+    }
+    match.setPauseMenuOpen(!snap.pauseMenuOpen);
+    const paused = match.getSnapshot().pauseMenuOpen;
+    input.setMenuOpen(paused);
+    if (paused) input.exitPointerLock();
+  },
+  onUnlockAudio: () => {
+    void audio.unlock();
+  },
+});
+
+hud.mount(hudRoot);
+
+let lastTime = performance.now();
+function frame(now: number): void {
+  const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+  lastTime = now;
+
+  const snap = match.getSnapshot();
+  const menuOpen = snap.phase === 'LOBBY' || snap.buyMenuOpen || snap.pauseMenuOpen;
+  input.setMenuOpen(menuOpen);
+
+  const playerInput = input.getInputState();
+  match.tick(dt, playerInput, {
+    onSound: (ev) => {
+      const p = match.getSnapshot().actors.find((a) => a.isPlayer);
+      audio.play(ev, p?.position, p?.yaw);
+    },
+    onImpact: (fx) => renderer.spawnImpact(fx),
+    onRecoilKick: (pitchDelta, yawDelta) => input.applyRecoil(pitchDelta, yawDelta),
+  });
+
+  const latest = match.getSnapshot();
+  const player = latest.actors.find((a) => a.isPlayer);
+  const activeWeapon = player ? player.weapons[player.activeSlot] : undefined;
+  renderer.setViewmodelWeapon(activeWeapon?.id, activeWeapon?.silenced);
+  renderer.syncActors(
+    latest.actors,
+    player?.id ?? 'player',
+    player?.scopeLevel ?? 0,
+    latest.bomb.position ?? latest.bomb.droppedPosition
+  );
+  renderer.syncGrenadesAndSmokes(match.getGrenades(), match.getSmokeClouds());
+  renderer.render();
+  hud.render(latest, player, now / 1000);
+
+  requestAnimationFrame(frame);
+}
+
+requestAnimationFrame(frame);
