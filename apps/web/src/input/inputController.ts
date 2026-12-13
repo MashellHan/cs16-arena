@@ -10,6 +10,15 @@ export interface InputCallbacks {
   onUnlockAudio: () => void;
 }
 
+type WebkitDocument = Document & {
+  webkitPointerLockElement?: Element | null;
+  webkitExitPointerLock?: () => void;
+};
+
+type WebkitCanvas = HTMLCanvasElement & {
+  webkitRequestPointerLock?: () => void;
+};
+
 export class InputController {
   private keys = new Set<string>();
   private yaw = Math.PI;
@@ -21,6 +30,11 @@ export class InputController {
   private sensitivity = 0.0022;
   private menuOpen = true;
 
+  // macOS WKWebView & trackpad smoothing state
+  private lockWarmupEvents = 0;
+  private wheelAccum = 0;
+  private lastWheelAt = 0;
+
   constructor(private canvas: HTMLCanvasElement, private callbacks: InputCallbacks) {
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
@@ -29,7 +43,10 @@ export class InputController {
     window.addEventListener('mouseup', this.onMouseUp);
     window.addEventListener('wheel', this.onWheel, { passive: true });
     window.addEventListener('contextmenu', this.onContextMenu);
+    window.addEventListener('blur', this.onWindowBlur);
     document.addEventListener('pointerlockchange', this.onPointerLockChange);
+    document.addEventListener('webkitpointerlockchange', this.onPointerLockChange);
+    document.addEventListener('pointerlockerror', this.onPointerLockError);
   }
 
   setMenuOpen(open: boolean): void {
@@ -37,6 +54,7 @@ export class InputController {
     if (open) {
       this.mouseFire = false;
       this.mouseAltFire = false;
+      this.reloadQueued = false;
     }
   }
 
@@ -52,18 +70,40 @@ export class InputController {
 
   requestPointerLock(): void {
     this.callbacks.onUnlockAudio();
-    if (document.pointerLockElement !== this.canvas && this.canvas.requestPointerLock) {
-      try {
-        void (this.canvas.requestPointerLock() as unknown as Promise<void> | undefined);
-      } catch {
-        // Ignore pointer lock rejection in automated/headless environments
+    const doc = document as WebkitDocument;
+    const lockedEl = document.pointerLockElement ?? doc.webkitPointerLockElement;
+    if (lockedEl === this.canvas) return;
+
+    const el = this.canvas as WebkitCanvas;
+    const req = el.requestPointerLock ?? el.webkitRequestPointerLock;
+    if (!req) return;
+
+    try {
+      const maybePromise = req.call(el) as unknown as Promise<void> | undefined;
+      if (maybePromise && typeof maybePromise.catch === 'function') {
+        maybePromise.catch(() => {
+          // Ignore pointer lock rejection in automated/headless/WKWebView transitions
+        });
       }
+    } catch {
+      // Ignore pointer lock errors
     }
   }
 
   exitPointerLock(): void {
+    const doc = document as WebkitDocument;
     if (document.pointerLockElement && document.exitPointerLock) {
-      document.exitPointerLock();
+      try {
+        document.exitPointerLock();
+      } catch {
+        // Ignore
+      }
+    } else if (doc.webkitPointerLockElement && doc.webkitExitPointerLock) {
+      try {
+        doc.webkitExitPointerLock();
+      } catch {
+        // Ignore
+      }
     }
   }
 
@@ -72,7 +112,7 @@ export class InputController {
   }
 
   setSensitivity(sens: number): void {
-    this.sensitivity = sens;
+    this.sensitivity = Math.max(0.0004, Math.min(0.01, sens));
   }
 
   getInputState(): PlayerInputState {
@@ -98,26 +138,50 @@ export class InputController {
     };
   }
 
+  private isFormElement(target: EventTarget | null): boolean {
+    if (!(target instanceof HTMLElement)) return false;
+    const tag = target.tagName;
+    return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+  }
+
   private onKeyDown = (e: KeyboardEvent): void => {
     this.callbacks.onUnlockAudio();
+    if (this.isFormElement(e.target)) return;
+
     this.keys.add(e.code);
 
     if (e.code === 'Tab') {
       e.preventDefault();
-      this.callbacks.onScoreboardChange(true);
+      if (!e.repeat) this.callbacks.onScoreboardChange(true);
       return;
     }
     if (e.code === 'KeyB') {
       e.preventDefault();
-      this.callbacks.onToggleBuyMenu();
+      if (!e.repeat) this.callbacks.onToggleBuyMenu();
       return;
     }
     if (e.code === 'Escape') {
       e.preventDefault();
-      this.callbacks.onTogglePauseMenu();
+      if (!e.repeat) this.callbacks.onTogglePauseMenu();
       return;
     }
+
     if (this.menuOpen) return;
+
+    if (
+      e.code === 'Space' ||
+      e.code === 'KeyW' ||
+      e.code === 'KeyA' ||
+      e.code === 'KeyS' ||
+      e.code === 'KeyD' ||
+      e.code === 'KeyR' ||
+      e.code === 'KeyE' ||
+      e.code === 'KeyQ'
+    ) {
+      e.preventDefault();
+    }
+
+    if (e.repeat) return;
 
     if (e.code === 'Digit1') this.callbacks.onSelectSlot(1);
     else if (e.code === 'Digit2') this.callbacks.onSelectSlot(2);
@@ -137,8 +201,21 @@ export class InputController {
 
   private onMouseMove = (e: MouseEvent): void => {
     if (!this.pointerLocked || this.menuOpen) return;
-    this.yaw -= e.movementX * this.sensitivity;
-    this.pitch = Math.max(-1.48, Math.min(1.48, this.pitch - e.movementY * this.sensitivity));
+
+    const dx = e.movementX || 0;
+    const dy = e.movementY || 0;
+
+    // Filter macOS WKWebView / browser initial pointer-lock jump spikes
+    if (this.lockWarmupEvents > 0) {
+      this.lockWarmupEvents--;
+      if (Math.abs(dx) > 120 || Math.abs(dy) > 120) return;
+    }
+
+    const clampedDx = Math.max(-220, Math.min(220, dx));
+    const clampedDy = Math.max(-220, Math.min(220, dy));
+
+    this.yaw -= clampedDx * this.sensitivity;
+    this.pitch = Math.max(-1.48, Math.min(1.48, this.pitch - clampedDy * this.sensitivity));
   };
 
   private onMouseDown = (e: MouseEvent): void => {
@@ -148,7 +225,10 @@ export class InputController {
       this.requestPointerLock();
     }
     if (e.button === 0) this.mouseFire = true;
-    if (e.button === 2) this.mouseAltFire = true;
+    if (e.button === 2) {
+      e.preventDefault();
+      this.mouseAltFire = true;
+    }
   };
 
   private onMouseUp = (e: MouseEvent): void => {
@@ -157,16 +237,45 @@ export class InputController {
 
   private onWheel = (e: WheelEvent): void => {
     if (this.menuOpen || !this.pointerLocked) return;
-    if (e.deltaY > 0) this.callbacks.onCycleSlot(1);
-    else if (e.deltaY < 0) this.callbacks.onCycleSlot(-1);
+    const now = performance.now();
+    if (now - this.lastWheelAt < 90) return;
+
+    this.wheelAccum += e.deltaY;
+    if (Math.abs(this.wheelAccum) >= 36) {
+      const dir = this.wheelAccum > 0 ? 1 : -1;
+      this.wheelAccum = 0;
+      this.lastWheelAt = now;
+      this.callbacks.onCycleSlot(dir);
+    }
   };
 
   private onContextMenu = (e: MouseEvent): void => {
     e.preventDefault();
   };
 
+  private onWindowBlur = (): void => {
+    this.keys.clear();
+    this.mouseFire = false;
+    this.mouseAltFire = false;
+    this.reloadQueued = false;
+    this.callbacks.onScoreboardChange(false);
+  };
+
   private onPointerLockChange = (): void => {
-    this.pointerLocked = document.pointerLockElement === this.canvas;
+    const doc = document as WebkitDocument;
+    const locked = (document.pointerLockElement ?? doc.webkitPointerLockElement) === this.canvas;
+    if (locked && !this.pointerLocked) {
+      this.lockWarmupEvents = 2;
+    }
+    if (!locked) {
+      this.mouseFire = false;
+      this.mouseAltFire = false;
+    }
+    this.pointerLocked = locked;
+  };
+
+  private onPointerLockError = (): void => {
+    this.pointerLocked = false;
   };
 
   dispose(): void {
@@ -177,6 +286,9 @@ export class InputController {
     window.removeEventListener('mouseup', this.onMouseUp);
     window.removeEventListener('wheel', this.onWheel);
     window.removeEventListener('contextmenu', this.onContextMenu);
+    window.removeEventListener('blur', this.onWindowBlur);
     document.removeEventListener('pointerlockchange', this.onPointerLockChange);
+    document.removeEventListener('webkitpointerlockchange', this.onPointerLockChange);
+    document.removeEventListener('pointerlockerror', this.onPointerLockError);
   }
 }
