@@ -480,7 +480,7 @@ export class ArenaRenderer {
     }
 
     if (this.scopeEl) {
-      this.scopeEl.style.display = scopeLevel > 0 ? 'block' : 'none';
+      this.scopeEl.style.display = 'none';
     }
 
     const player = actors.find((a) => a.id === playerId) ?? actors.find((a) => a.isPlayer);
@@ -827,15 +827,9 @@ export class ArenaRenderer {
       this.bombLight.intensity = pulse ? 2.4 : 0;
     }
 
-    // Flashbang whiteout fade
+    // Flashbang whiteout fade is rendered by GameHud (#cs-flash-overlay)
     if (this.flashEl) {
-      if (this.flashRemaining > 0) {
-        this.flashRemaining = Math.max(0, this.flashRemaining - dt);
-        const ratio = Math.min(1, (this.flashRemaining / Math.max(0.5, this.flashDuration)) * 1.25);
-        this.flashEl.style.opacity = String(Math.min(0.96, ratio));
-      } else {
-        this.flashEl.style.opacity = '0';
-      }
+      this.flashEl.style.opacity = '0';
     }
 
     // Update transient effects

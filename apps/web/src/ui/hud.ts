@@ -442,8 +442,7 @@ export class GameHud implements HudPort {
           : 0;
     } else if (
       this.prevBrowserNowSec !== null &&
-      snapshot.phase !== 'LOBBY' &&
-      snapshot.phase !== 'MATCH_END'
+      snapshot.phase !== 'LOBBY'
     ) {
       const dt = Math.min(0.05, Math.max(0.001, nowSec - this.prevBrowserNowSec));
       this.simClockSec += dt;

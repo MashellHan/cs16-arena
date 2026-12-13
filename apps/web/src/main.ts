@@ -52,6 +52,10 @@ const hud = new GameHud({
   },
   onSwitchTeam: (team) => {
     match.setPlayerTeam(team);
+    const player = match.getSnapshot().actors.find((a) => a.isPlayer);
+    if (player) input.setLookAngles(player.yaw, player.pitch);
+    input.setMenuOpen(false);
+    input.requestPointerLock();
   },
   onChangeDifficulty: (diff) => {
     match.setDifficulty(diff);
@@ -88,6 +92,7 @@ input = new InputController(canvas, {
     const paused = match.getSnapshot().pauseMenuOpen;
     input.setMenuOpen(paused);
     if (paused) input.exitPointerLock();
+    else input.requestPointerLock();
   },
   onUnlockAudio: () => {
     void audio.unlock();
