@@ -8,4 +8,11 @@ if (!root) {
 }
 
 const engine = new XashClassicEngine();
-mountClassicApp(root, engine);
+const disposeUi = mountClassicApp(root, engine);
+
+if (import.meta.hot) {
+  import.meta.hot.dispose(() => {
+    disposeUi();
+    engine.destroy();
+  });
+}

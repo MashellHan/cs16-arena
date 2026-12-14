@@ -1,6 +1,17 @@
 :root {
   color-scheme: dark;
-  font-family: Tahoma, Verdana, system-ui, sans-serif;
+  --vgui-bg: rgba(63, 73, 56, 0.92);
+  --vgui-bg-dark: rgba(44, 52, 39, 0.95);
+  --vgui-inset: rgba(21, 26, 19, 0.84);
+  --vgui-border-hi: #9aa78c;
+  --vgui-border-lo: #20261c;
+  --vgui-amber: #f3c14b;
+  --vgui-amber-hot: #ffa61e;
+  --vgui-green: #69e05f;
+  --vgui-text: #e3e7db;
+  --vgui-muted: #adb6a0;
+  --vgui-danger: #ff5548;
+  font-family: "Tahoma", "Verdana", "PingFang SC", system-ui, sans-serif;
 }
 
 * {
@@ -11,27 +22,678 @@ html,
 body,
 #classic-root {
   margin: 0;
+  padding: 0;
   width: 100%;
   height: 100%;
-  background: #1a2118;
-  color: #e2e6d8;
+  overflow: hidden;
+  background: #141912;
+  color: var(--vgui-text);
 }
 
-.classic-scaffold {
+/* ==================== VGUI PRIMITIVES ==================== */
+.vgui-window {
+  background: var(--vgui-bg);
+  border-top: 1px solid var(--vgui-border-hi);
+  border-left: 1px solid var(--vgui-border-hi);
+  border-right: 1px solid var(--vgui-border-lo);
+  border-bottom: 1px solid var(--vgui-border-lo);
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.72);
+}
+
+.vgui-inset {
+  background: var(--vgui-inset);
+  border-top: 1px solid var(--vgui-border-lo);
+  border-left: 1px solid var(--vgui-border-lo);
+  border-right: 1px solid var(--vgui-border-hi);
+  border-bottom: 1px solid var(--vgui-border-hi);
+}
+
+.vgui-titlebar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 12px;
+  background: var(--vgui-bg-dark);
+  border-bottom: 1px solid #2b3326;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.9px;
+  color: var(--vgui-amber);
+  text-transform: uppercase;
+}
+
+.vgui-btn {
+  background: rgba(76, 89, 67, 0.9);
+  color: var(--vgui-text);
+  border-top: 1px solid var(--vgui-border-hi);
+  border-left: 1px solid var(--vgui-border-hi);
+  border-right: 1px solid var(--vgui-border-lo);
+  border-bottom: 1px solid var(--vgui-border-lo);
+  padding: 7px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background 0.1s, color 0.1s;
+  white-space: nowrap;
+}
+
+.vgui-btn:hover:not(:disabled) {
+  background: rgba(102, 118, 89, 0.96);
+  color: #ffd66b;
+}
+
+.vgui-btn:active:not(:disabled) {
+  border-top-color: var(--vgui-border-lo);
+  border-left-color: var(--vgui-border-lo);
+  border-right-color: var(--vgui-border-hi);
+  border-bottom-color: var(--vgui-border-hi);
+}
+
+.vgui-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.vgui-btn.active {
+  background: rgba(114, 118, 66, 0.96);
+  color: #ffd66b;
+  border-color: #d9a73d;
+}
+
+.vgui-btn.primary {
+  background: linear-gradient(180deg, rgba(168, 121, 34, 0.96), rgba(116, 80, 20, 0.96));
+  color: #fff6da;
+  border-top-color: #f3c766;
+  border-left-color: #f3c766;
+  border-right-color: #3d2807;
+  border-bottom-color: #3d2807;
+  font-weight: 800;
+  letter-spacing: 0.8px;
+}
+
+.vgui-btn.primary:hover:not(:disabled) {
+  background: linear-gradient(180deg, rgba(196, 144, 42, 0.98), rgba(138, 96, 25, 0.98));
+  color: #ffffff;
+}
+
+.vgui-btn.danger {
+  background: rgba(118, 42, 36, 0.88);
+  border-top-color: #c96e66;
+  border-left-color: #c96e66;
+}
+
+.vgui-btn.sm {
+  padding: 4px 9px;
+  font-size: 11px;
+}
+
+/* ==================== APP SHELL ==================== */
+.classic-app {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+/* ==================== LAUNCHER VIEW ==================== */
+.classic-launcher {
+  position: relative;
+  width: 100%;
+  height: 100%;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  height: 100%;
+  padding: 18px 22px;
+  background:
+    radial-gradient(circle at 75% 25%, rgba(235, 178, 56, 0.24), transparent 46%),
+    radial-gradient(circle at 20% 80%, rgba(92, 116, 68, 0.2), transparent 50%),
+    linear-gradient(135deg, #272d1f 0%, #3b4029 48%, #161a12 100%);
+  overflow-y: auto;
+}
+
+.classic-launcher.hidden {
+  display: none;
+}
+
+.launcher-grid-bg {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  background-image:
+    linear-gradient(rgba(180, 196, 150, 0.04) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(180, 196, 150, 0.04) 1px, transparent 1px);
+  background-size: 32px 32px;
+}
+
+.launcher-shell {
+  position: relative;
+  z-index: 2;
+  width: 1120px;
+  max-width: 100%;
+  display: flex;
+  flex-direction: column;
   gap: 12px;
-  padding: 24px;
+}
+
+.launcher-header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 0 2px;
+}
+
+.brand-title {
+  margin: 0;
+  font-size: 26px;
+  font-weight: 900;
+  letter-spacing: 2.2px;
+  color: var(--vgui-amber);
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.85);
+}
+
+.brand-sub {
+  margin-top: 3px;
+  font-size: 12px;
+  color: #c5ccb7;
+  letter-spacing: 0.7px;
+}
+
+.engine-badge {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  font-size: 11px;
+  color: #d6dcc9;
+}
+
+.status-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #e6a832;
+  box-shadow: 0 0 6px rgba(230, 168, 50, 0.7);
+}
+
+.status-dot.ready {
+  background: var(--vgui-green);
+  box-shadow: 0 0 8px rgba(105, 224, 95, 0.85);
+}
+
+.status-dot.error {
+  background: var(--vgui-danger);
+  box-shadow: 0 0 8px rgba(255, 85, 72, 0.85);
+}
+
+.launcher-window-body {
+  padding: 14px;
+  display: grid;
+  grid-template-columns: 360px 1fr;
+  gap: 14px;
+}
+
+.panel-col {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.section-box {
+  padding: 11px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.section-label {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.8px;
+  color: var(--vgui-amber);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+/* Asset Status & Drop Zone */
+.asset-status-banner {
+  padding: 8px 10px;
+  font-size: 12px;
+  line-height: 1.45;
+  border-left: 3px solid var(--vgui-amber);
+  background: rgba(18, 22, 16, 0.78);
+}
+
+.asset-status-banner.ready {
+  border-left-color: var(--vgui-green);
+}
+
+.asset-status-banner.error {
+  border-left-color: var(--vgui-danger);
+}
+
+.asset-meta-line {
+  font-size: 11px;
+  color: var(--vgui-muted);
+  margin-top: 3px;
+}
+
+.drop-zone {
+  border: 1px dashed #7f8d71;
+  background: rgba(16, 20, 15, 0.65);
+  padding: 12px 10px;
+  text-align: center;
+  transition: border-color 0.12s, background 0.12s;
+}
+
+.drop-zone.dragover {
+  border-color: var(--vgui-amber);
+  background: rgba(78, 86, 52, 0.45);
+}
+
+.drop-zone-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: #e4e8dc;
+  margin-bottom: 4px;
+}
+
+.drop-zone-sub {
+  font-size: 11px;
+  color: var(--vgui-muted);
+  margin-bottom: 9px;
+}
+
+.asset-actions-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: center;
+}
+
+.hidden-file-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.script-guide {
+  padding: 8px 10px;
+  background: rgba(14, 17, 13, 0.82);
+  border: 1px solid #353f30;
+  font-size: 11px;
+  line-height: 1.5;
+  color: #c2cab5;
+}
+
+.script-cmd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 5px;
+  padding: 5px 8px;
+  background: #0d100c;
+  border: 1px solid #2e3729;
+  font-family: "SF Mono", "Consolas", monospace;
+  font-size: 11px;
+  color: #9ae88e;
+  overflow-x: auto;
+}
+
+/* Progress Bar */
+.progress-block {
+  display: none;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.progress-block.visible {
+  display: flex;
+}
+
+.progress-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  color: #d6dcc9;
+}
+
+.progress-track {
+  height: 10px;
+  background: #10140f;
+  border: 1px solid #414c3a;
+  padding: 1px;
+}
+
+.progress-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #ca8e24, #6ee05e);
+  transition: width 0.12s linear;
+}
+
+/* Map & Mission Selector */
+.mission-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 235px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.mission-group-title {
+  font-size: 11px;
+  font-weight: 700;
+  color: #cdd5be;
+  margin-bottom: 5px;
+  display: flex;
+  justify-content: space-between;
+}
+
+.map-chip-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.map-chip {
+  padding: 5px 10px;
+  font-size: 12px;
+}
+
+.map-chip.dust2 {
+  border-color: #b78d3a;
+}
+
+.map-chip.active {
+  background: rgba(128, 108, 44, 0.94);
+  color: #ffe285;
+  border-color: #f3c14b;
+}
+
+.selected-map-card {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  font-size: 12px;
+}
+
+/* Config Rows */
+.config-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.seg-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.seg-row .vgui-btn {
+  flex: 1 1 auto;
+  text-align: center;
+  padding: 5px 7px;
+  font-size: 11px;
+}
+
+.bot-stepper {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.vgui-input {
+  background: #10140f;
+  color: var(--vgui-text);
+  border: 1px solid #485341;
+  padding: 5px 8px;
+  font-size: 12px;
+  font-family: inherit;
+}
+
+.vgui-input.num {
+  width: 58px;
+  text-align: center;
+}
+
+/* Footer Launch Row */
+.launcher-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 10px 14px;
+  background: var(--vgui-bg-dark);
+  border-top: 1px solid #2b3326;
+}
+
+.launch-summary {
+  font-size: 12px;
+  color: #cdd5be;
+}
+
+.launch-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+#start-btn {
+  padding: 10px 24px;
+  font-size: 14px;
+}
+
+/* Keybinds Mini Strip */
+.keybinds-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  padding: 8px 12px;
+  font-size: 11px;
+  color: var(--vgui-muted);
+}
+
+.kbd {
+  display: inline-block;
+  padding: 1px 5px;
+  background: #141912;
+  border: 1px solid #59644f;
+  color: #f3c14b;
+  font-family: "SF Mono", "Consolas", monospace;
+  font-size: 10px;
+}
+
+/* ==================== IN-GAME STAGE & FLOATING BAR ==================== */
+.game-stage {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  background: #000;
+  display: none;
+  flex-direction: column;
+}
+
+.game-stage.active {
+  display: flex;
+}
+
+.ingame-topbar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 38px;
+  padding: 0 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  background: rgba(34, 41, 30, 0.9);
+  border-bottom: 1px solid #75826a;
+  z-index: 30;
+  transition: transform 0.16s ease;
+}
+
+.ingame-topbar.collapsed {
+  transform: translateY(-100%);
+}
+
+.topbar-toggle-pill {
+  position: fixed;
+  top: 6px;
+  right: 10px;
+  z-index: 35;
+  display: none;
+  opacity: 0.78;
+}
+
+.topbar-toggle-pill.visible {
+  display: inline-flex;
+}
+
+.topbar-toggle-pill:hover {
+  opacity: 1;
+}
+
+.topbar-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+}
+
+.topbar-stat {
+  font-size: 11px;
+  color: #dce2d2;
+  padding: 3px 8px;
+  background: rgba(16, 20, 15, 0.78);
+  border: 1px solid #485341;
+  white-space: nowrap;
+}
+
+.topbar-stat.locked {
+  border-color: #5ee66c;
+  color: #88f593;
+}
+
+.vgui-select {
+  background: #161b14;
+  color: var(--vgui-text);
+  border: 1px solid #6b785f;
+  padding: 4px 7px;
+  font-size: 11px;
+  font-family: inherit;
+}
+
+.canvas-wrap {
+  position: relative;
+  flex: 1;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #000;
 }
 
 #xash-canvas {
   display: block;
   width: 100%;
-  max-width: 1280px;
-  aspect-ratio: 16 / 10;
+  height: 100%;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
   background: #000;
-  border: 1px solid #4c5844;
+  cursor: crosshair;
+}
+
+/* Collapsible Console & Keybinds Drawers */
+.floating-drawer {
+  position: fixed;
+  top: 44px;
+  right: 12px;
+  width: 460px;
+  max-width: 94vw;
+  max-height: 70vh;
+  display: none;
+  flex-direction: column;
+  z-index: 40;
+}
+
+.floating-drawer.open {
+  display: flex;
+}
+
+.drawer-body {
+  padding: 10px 12px;
+  overflow-y: auto;
+  font-size: 12px;
+}
+
+.console-log-box {
+  height: 220px;
+  overflow-y: auto;
+  padding: 8px;
+  font-family: "SF Mono", "Consolas", monospace;
+  font-size: 11px;
+  line-height: 1.45;
+  color: #c5d2ba;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.console-cmd-row {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.console-cmd-row .vgui-input {
+  flex: 1;
+}
+
+.cheat-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px 14px;
+}
+
+.cheat-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+  border-bottom: 1px solid rgba(154, 167, 140, 0.16);
+  font-size: 11px;
+}
+
+@media (max-width: 900px) {
+  .launcher-window-body {
+    grid-template-columns: 1fr;
+  }
+  .config-grid {
+    grid-template-columns: 1fr;
+  }
+  .launcher-footer {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .cheat-grid {
+    grid-template-columns: 1fr;
+  }
 }
