@@ -35,12 +35,16 @@ interface UnpackedAssets {
 
 interface StoredArchiveRecord {
   meta: ClassicAssetMeta;
-  archiveBytes: ArrayBuffer;
+  chunkCount?: number;
+  totalBytes?: number;
+  archiveBytes?: ArrayBuffer;
 }
 
 const IDB_NAME = 'cs16-classic-assets-v1';
 const IDB_STORE = 'archives';
 const IDB_KEY = 'active-archive';
+const IDB_CHUNK_BYTES = 16 * 1024 * 1024; // 16MB (< Chromium 128MB IPC limit)
+const IDB_TIMEOUT_MS = 5000;
 
 const SKIPPED_EXTENSIONS = new Set([
   'exe', 'dll', 'so', 'dylib', 'pdb', 'lib', 'exp', 'msi', 'bat', 'sh', 'cmd', 'com',
@@ -138,12 +142,28 @@ function collectMapsAndMeta(
   };
 }
 
+function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
+  return new Promise<T>((resolve) => {
+    const timer = setTimeout(() => resolve(fallback), ms);
+    promise
+      .then((val) => {
+        clearTimeout(timer);
+        resolve(val);
+      })
+      .catch(() => {
+        clearTimeout(timer);
+        resolve(fallback);
+      });
+  });
+}
+
 function openAssetDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     if (typeof indexedDB === 'undefined') {
       reject(new Error('IndexedDB unavailable in this environment'));
       return;
     }
+    const timer = setTimeout(() => reject(new Error('IndexedDB open timeout')), IDB_TIMEOUT_MS);
     const req = indexedDB.open(IDB_NAME, 1);
     req.onupgradeneeded = () => {
       const db = req.result;
@@ -151,24 +171,34 @@ function openAssetDb(): Promise<IDBDatabase> {
         db.createObjectStore(IDB_STORE);
       }
     };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error ?? new Error('Failed to open IndexedDB'));
+    req.onsuccess = () => {
+      clearTimeout(timer);
+      resolve(req.result);
+    };
+    req.onerror = () => {
+      clearTimeout(timer);
+      reject(req.error ?? new Error('Failed to open IndexedDB'));
+    };
   });
 }
 
 export async function getCachedAssetMeta(): Promise<ClassicAssetMeta | null> {
   try {
     const db = await openAssetDb();
-    return await new Promise<ClassicAssetMeta | null>((resolve) => {
-      const tx = db.transaction(IDB_STORE, 'readonly');
-      const req = tx.objectStore(IDB_STORE).get(IDB_KEY);
-      req.onsuccess = () => {
-        const val = req.result as StoredArchiveRecord | undefined;
-        resolve(val?.meta ?? null);
-      };
-      req.onerror = () => resolve(null);
-      tx.oncomplete = () => db.close();
-    });
+    return await withTimeout(
+      new Promise<ClassicAssetMeta | null>((resolve) => {
+        const tx = db.transaction(IDB_STORE, 'readonly');
+        const req = tx.objectStore(IDB_STORE).get(IDB_KEY);
+        req.onsuccess = () => {
+          const val = req.result as StoredArchiveRecord | undefined;
+          resolve(val?.meta ?? null);
+        };
+        req.onerror = () => resolve(null);
+        tx.oncomplete = () => db.close();
+      }),
+      IDB_TIMEOUT_MS,
+      null
+    );
   } catch {
     return null;
   }
@@ -177,61 +207,160 @@ export async function getCachedAssetMeta(): Promise<ClassicAssetMeta | null> {
 export async function clearAssetCache(): Promise<void> {
   try {
     const db = await openAssetDb();
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(IDB_STORE, 'readwrite');
-      const req = tx.objectStore(IDB_STORE).delete(IDB_KEY);
-      req.onsuccess = () => resolve();
-      req.onerror = () => reject(req.error ?? new Error('Failed to clear cache'));
-      tx.oncomplete = () => db.close();
-    });
+    await withTimeout(
+      new Promise<void>((resolve) => {
+        const tx = db.transaction(IDB_STORE, 'readwrite');
+        const req = tx.objectStore(IDB_STORE).clear();
+        req.onsuccess = () => resolve();
+        req.onerror = () => resolve();
+        tx.oncomplete = () => db.close();
+      }),
+      IDB_TIMEOUT_MS,
+      undefined
+    );
   } catch {
     // Ignore if IDB unavailable
   }
 }
 
-async function saveArchiveToIndexedDB(
+async function saveArchiveChunkedToIndexedDB(
   archiveBytes: ArrayBuffer,
-  meta: ClassicAssetMeta
+  meta: ClassicAssetMeta,
+  onLog?: (msg: string) => void
 ): Promise<void> {
   try {
     const db = await openAssetDb();
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(IDB_STORE, 'readwrite');
-      const record: StoredArchiveRecord = { meta, archiveBytes };
-      const req = tx.objectStore(IDB_STORE).put(record, IDB_KEY);
-      req.onsuccess = () => resolve();
-      req.onerror = () => reject(req.error ?? new Error('Failed to save cache'));
-      tx.oncomplete = () => db.close();
-    });
-  } catch {
-    // Non-fatal if storage quota exceeded
+    const totalBytes = archiveBytes.byteLength;
+    const chunkCount = Math.max(1, Math.ceil(totalBytes / IDB_CHUNK_BYTES));
+
+    // Clear previous chunks first
+    await withTimeout(
+      new Promise<void>((resolve) => {
+        const tx = db.transaction(IDB_STORE, 'readwrite');
+        tx.objectStore(IDB_STORE).clear();
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      }),
+      IDB_TIMEOUT_MS,
+      undefined
+    );
+
+    for (let i = 0; i < chunkCount; i++) {
+      const start = i * IDB_CHUNK_BYTES;
+      const end = Math.min(totalBytes, start + IDB_CHUNK_BYTES);
+      const slice = archiveBytes.slice(start, end);
+      const ok = await withTimeout(
+        new Promise<boolean>((resolve) => {
+          const tx = db.transaction(IDB_STORE, 'readwrite');
+          tx.objectStore(IDB_STORE).put(slice, `${IDB_KEY}:chunk:${i}`);
+          tx.oncomplete = () => resolve(true);
+          tx.onerror = () => resolve(false);
+          tx.onabort = () => resolve(false);
+        }),
+        IDB_TIMEOUT_MS,
+        false
+      );
+      if (!ok) {
+        onLog?.(`[idb] chunk ${i + 1}/${chunkCount} write aborted or timed out, skipping cache`);
+        db.close();
+        return;
+      }
+    }
+
+    await withTimeout(
+      new Promise<void>((resolve) => {
+        const tx = db.transaction(IDB_STORE, 'readwrite');
+        const record: StoredArchiveRecord = { meta, chunkCount, totalBytes };
+        tx.objectStore(IDB_STORE).put(record, IDB_KEY);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      }),
+      IDB_TIMEOUT_MS,
+      undefined
+    );
+
+    db.close();
+    onLog?.(`[idb] cached ${meta.sourceName} in ${chunkCount} chunks (${Math.round(totalBytes / (1024 * 1024))}MB)`);
+  } catch (err) {
+    onLog?.(`[idb] cache skipped: ${err instanceof Error ? err.message : String(err)}`);
   }
 }
 
-async function readArchiveFromIndexedDB(): Promise<StoredArchiveRecord | null> {
+async function readArchiveChunksFromIndexedDB(): Promise<{
+  meta: ClassicAssetMeta;
+  chunks: Uint8Array[];
+  totalBytes: number;
+} | null> {
   try {
     const db = await openAssetDb();
-    return await new Promise<StoredArchiveRecord | null>((resolve) => {
-      const tx = db.transaction(IDB_STORE, 'readonly');
-      const req = tx.objectStore(IDB_STORE).get(IDB_KEY);
-      req.onsuccess = () => resolve((req.result as StoredArchiveRecord | undefined) ?? null);
-      req.onerror = () => resolve(null);
-      tx.oncomplete = () => db.close();
-    });
+    const metaRec = await withTimeout(
+      new Promise<StoredArchiveRecord | null>((resolve) => {
+        const tx = db.transaction(IDB_STORE, 'readonly');
+        const req = tx.objectStore(IDB_STORE).get(IDB_KEY);
+        req.onsuccess = () => resolve((req.result as StoredArchiveRecord | undefined) ?? null);
+        req.onerror = () => resolve(null);
+      }),
+      IDB_TIMEOUT_MS,
+      null
+    );
+
+    if (!metaRec) {
+      db.close();
+      return null;
+    }
+
+    if (metaRec.archiveBytes) {
+      db.close();
+      return {
+        meta: metaRec.meta,
+        chunks: [new Uint8Array(metaRec.archiveBytes)],
+        totalBytes: metaRec.archiveBytes.byteLength,
+      };
+    }
+
+    const chunkCount = metaRec.chunkCount ?? 0;
+    if (chunkCount <= 0) {
+      db.close();
+      return null;
+    }
+
+    const chunks: Uint8Array[] = [];
+    let totalBytes = 0;
+    for (let i = 0; i < chunkCount; i++) {
+      const buf = await withTimeout(
+        new Promise<ArrayBuffer | null>((resolve) => {
+          const tx = db.transaction(IDB_STORE, 'readonly');
+          const req = tx.objectStore(IDB_STORE).get(`${IDB_KEY}:chunk:${i}`);
+          req.onsuccess = () => resolve((req.result as ArrayBuffer | undefined) ?? null);
+          req.onerror = () => resolve(null);
+        }),
+        IDB_TIMEOUT_MS,
+        null
+      );
+      if (!buf) {
+        db.close();
+        return null;
+      }
+      const u8 = new Uint8Array(buf);
+      chunks.push(u8);
+      totalBytes += u8.byteLength;
+    }
+
+    db.close();
+    return { meta: metaRec.meta, chunks, totalBytes };
   } catch {
     return null;
   }
 }
 
 async function extractZipStream(
-  source: Uint8Array | Blob | ReadableStream<Uint8Array>,
+  source: Uint8Array | Uint8Array[] | Blob | ReadableStream<Uint8Array>,
   sourceName: string,
   totalBytes?: number,
-  collectRawBuffer = true,
-  onProgress?: (ev: AssetProgress) => void
-): Promise<{ assets: UnpackedAssets; rawArchive: ArrayBuffer | null }> {
+  onProgress?: (ev: AssetProgress) => void,
+  onLog?: (msg: string) => void
+): Promise<UnpackedAssets> {
   const files = new Map<string, Uint8Array>();
-  const rawChunks: Uint8Array[] = [];
   let loadedBytes = 0;
   let lastNotifyAt = 0;
 
@@ -243,7 +372,10 @@ async function extractZipStream(
     let size = 0;
 
     file.ondata = (err, data, final) => {
-      if (err) return;
+      if (err) {
+        onLog?.(`[unzip] skip ${file.name}: ${err.message}`);
+        return;
+      }
       if (data && data.length > 0) {
         parts.push(data);
         size += data.length;
@@ -263,9 +395,6 @@ async function extractZipStream(
   unzip.register(UnzipInflate);
 
   const feedChunk = (chunk: Uint8Array, isFinal: boolean) => {
-    if (collectRawBuffer) {
-      rawChunks.push(chunk);
-    }
     loadedBytes += chunk.byteLength;
     unzip.push(chunk, isFinal);
 
@@ -282,7 +411,19 @@ async function extractZipStream(
     }
   };
 
-  if (source instanceof Uint8Array) {
+  if (Array.isArray(source)) {
+    for (let i = 0; i < source.length; i++) {
+      const chunk = source[i];
+      const subSize = 2 * 1024 * 1024;
+      for (let off = 0; off < chunk.byteLength; off += subSize) {
+        const end = Math.min(chunk.byteLength, off + subSize);
+        const isLast = i === source.length - 1 && end >= chunk.byteLength;
+        feedChunk(chunk.subarray(off, end), isLast);
+        if (!isLast) await new Promise((r) => setTimeout(r, 0));
+      }
+    }
+    if (source.length === 0) unzip.push(new Uint8Array(0), true);
+  } else if (source instanceof Uint8Array) {
     const chunkSize = 2 * 1024 * 1024;
     for (let offset = 0; offset < source.byteLength; offset += chunkSize) {
       const end = Math.min(source.byteLength, offset + chunkSize);
@@ -298,7 +439,7 @@ async function extractZipStream(
     while (true) {
       const { value, done } = await reader.read();
       if (done) {
-        unzip.push(new Uint8Array(0), true);
+        feedChunk(new Uint8Array(0), true);
         break;
       }
       if (value && value.byteLength > 0) {
@@ -307,25 +448,12 @@ async function extractZipStream(
     }
   }
 
-  let rawArchive: ArrayBuffer | null = null;
-  let archiveLength = loadedBytes;
-  if (collectRawBuffer) {
-    const totalRaw = rawChunks.reduce((acc, c) => acc + c.byteLength, 0);
-    const rawBuf = new Uint8Array(totalRaw);
-    let pos = 0;
-    for (const c of rawChunks) {
-      rawBuf.set(c, pos);
-      pos += c.byteLength;
-    }
-    rawArchive = rawBuf.buffer;
-    archiveLength = totalRaw;
-  }
+  // Yield a macrotask so any final UnzipInflate callbacks settle before building metadata
+  await new Promise((r) => setTimeout(r, 0));
+  onLog?.(`[assets] stream unzip complete: ${files.size} files (${loadedBytes} bytes)`);
 
-  const meta = collectMapsAndMeta(files, sourceName, totalBytes ?? archiveLength);
-  return {
-    assets: { meta, files },
-    rawArchive,
-  };
+  const meta = collectMapsAndMeta(files, sourceName, totalBytes ?? loadedBytes);
+  return { meta, files };
 }
 
 function ensureDir(fs: EmscriptenFS, dirPath: string): void {
@@ -403,15 +531,15 @@ export class XashClassicEngine implements ClassicEnginePort {
 
   async loadAssetsFromCache(): Promise<ClassicAssetMeta | null> {
     this.emitStatus({ stage: 'probing', message: '检查 IndexedDB 本地资产缓存...' });
-    const rec = await readArchiveFromIndexedDB();
+    const rec = await readArchiveChunksFromIndexedDB();
     if (!rec) return null;
 
-    const { assets } = await extractZipStream(
-      new Uint8Array(rec.archiveBytes),
+    const assets = await extractZipStream(
+      rec.chunks,
       rec.meta.sourceName,
-      rec.archiveBytes.byteLength,
-      false,
-      (ev) => this.emitStatus(ev)
+      rec.totalBytes,
+      (ev) => this.emitStatus(ev),
+      (m) => this.emitLog(m)
     );
     this.assets = assets;
     this.emitStatus({
@@ -436,20 +564,16 @@ export class XashClassicEngine implements ClassicEnginePort {
 
     const totalBytes = Number(res.headers.get('content-length') ?? 0) || undefined;
     const streamOrBlob = res.body ?? (await res.blob());
-    const { assets, rawArchive } = await extractZipStream(
+    const assets = await extractZipStream(
       streamOrBlob,
       'valve.zip',
       totalBytes,
-      true,
-      (ev) => this.emitStatus(ev)
+      (ev) => this.emitStatus(ev),
+      (m) => this.emitLog(m)
     );
 
     this.assets = assets;
-    if (rawArchive) {
-      this.emitStatus({ stage: 'caching', message: '写入 IndexedDB 持久化缓存...' });
-      await saveArchiveToIndexedDB(rawArchive, assets.meta);
-    }
-
+    this.emitLog(`[assets] HTTP archive ready: ${assets.meta.fileCount} files, ${assets.meta.maps.length} maps`);
     this.emitStatus({
       stage: 'idle',
       message: `资产包加载完成（${assets.meta.fileCount} 个文件，${assets.meta.maps.length} 张地图）`,
@@ -465,21 +589,23 @@ export class XashClassicEngine implements ClassicEnginePort {
       totalBytes: file.size,
     });
 
-    const { assets } = await extractZipStream(
+    const assets = await extractZipStream(
       file,
       file.name,
       file.size,
-      false,
-      (ev) => this.emitStatus(ev)
+      (ev) => this.emitStatus(ev),
+      (m) => this.emitLog(m)
     );
     if (!assets.meta.hasCstrike && !assets.meta.hasValve) {
       throw new Error('压缩包中未检测到 valve/ 或 cstrike/ 目录，请选择包含 CS 1.6 资源的 valve.zip');
     }
 
     this.assets = assets;
-    this.emitStatus({ stage: 'caching', message: '正在缓存到本地 IndexedDB（下次自动秒开）...' });
-    const archiveBytes = await file.arrayBuffer();
-    await saveArchiveToIndexedDB(archiveBytes, assets.meta);
+    // Persist in background via <=16MB chunks so boot() is never blocked
+    void file
+      .arrayBuffer()
+      .then((buf) => saveArchiveChunkedToIndexedDB(buf, assets.meta, (m) => this.emitLog(m)))
+      .catch(() => {});
 
     this.emitStatus({
       stage: 'idle',
@@ -523,10 +649,20 @@ export class XashClassicEngine implements ClassicEnginePort {
     const meta = collectMapsAndMeta(files, 'local-folder', totalBytes);
     this.assets = { meta, files };
 
-    this.emitStatus({ stage: 'caching', message: '正在打包并写入 IndexedDB 本地缓存...' });
-    const packed = zipSync(zipEntries, { level: 0 });
-    const archiveCopy = packed.slice().buffer;
-    await saveArchiveToIndexedDB(archiveCopy, { ...meta, byteLength: archiveCopy.byteLength });
+    // Pack & cache in background chunks without blocking boot()
+    setTimeout(() => {
+      try {
+        const packed = zipSync(zipEntries, { level: 0 });
+        const archiveCopy = packed.slice().buffer;
+        void saveArchiveChunkedToIndexedDB(
+          archiveCopy,
+          { ...meta, byteLength: archiveCopy.byteLength },
+          (m) => this.emitLog(m)
+        );
+      } catch (err) {
+        this.emitLog(`[idb] dir cache skipped: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }, 50);
 
     this.emitStatus({
       stage: 'idle',
