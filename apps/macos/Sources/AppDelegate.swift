@@ -396,14 +396,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
                 self?.logDiag("[DIAG_SNAP t=\(sec)s] \(str)")
             }
         }
-        if sec == 14 || sec == 22 {
+        if (sec == 14 || sec == 22),
+           let snapDir = ProcessInfo.processInfo.environment["CS16_DIAG_SNAPSHOT_DIR"], !snapDir.isEmpty {
             webView?.takeSnapshot(with: nil) { [weak self] image, err in
                 if let img = image, let tiff = img.tiffRepresentation,
                    let rep = NSBitmapImageRep(data: tiff),
                    let png = rep.representation(using: .png, properties: [:]) {
-                    let outPath = "/private/var/folders/2b/lh8bsh0j7bg1r8bc2k98n3bm0000gn/T/opencode/wk_snap_\(sec).png"
-                    try? png.write(to: URL(fileURLWithPath: outPath))
-                    self?.logDiag("[DIAG_IMG] saved \(outPath)")
+                    let outURL = URL(fileURLWithPath: snapDir, isDirectory: true)
+                        .appendingPathComponent("wk_snap_\(sec).png")
+                    try? png.write(to: outURL)
+                    self?.logDiag("[DIAG_IMG] saved \(outURL.path)")
                 } else if let err = err {
                     self?.logDiag("[DIAG_IMG_ERR] \(err.localizedDescription)")
                 }
