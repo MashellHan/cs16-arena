@@ -138,3 +138,46 @@ function frame(now: number): void {
 }
 
 requestAnimationFrame(frame);
+
+// Non-intrusive QA inspection hook enabled only when ?qa=1 is passed
+if (new URLSearchParams(window.location.search).get('qa') === '1') {
+  (window as unknown as { __cs16QA?: unknown }).__cs16QA = {
+    getSnapshot: () => match.getSnapshot(),
+    grantMoney: (amount: number) => {
+      const p = match.getSnapshot().actors.find((a) => a.isPlayer);
+      if (p) p.money = Math.min(16000, amount);
+    },
+    giveWeapon: (weaponId: any) => {
+      const p = match.getSnapshot().actors.find((a) => a.isPlayer);
+      if (p) {
+        p.money = 16000;
+        match.buyWeapon(weaponId);
+      }
+    },
+    setPlayerPose: (x: number, y: number, z: number, yaw: number, pitch = 0) => {
+      const p = match.getSnapshot().actors.find((a) => a.isPlayer);
+      if (p) {
+        p.position.x = x;
+        p.position.y = y;
+        p.position.z = z;
+        p.yaw = yaw;
+        p.pitch = pitch;
+        input.setLookAngles(yaw, pitch);
+      }
+    },
+    stageBotSightline: () => {
+      const snap = match.getSnapshot();
+      const p = snap.actors.find((a) => a.isPlayer);
+      if (!p) return;
+      const enemies = snap.actors.filter((a) => a.team !== p.team && a.alive);
+      if (enemies[0]) {
+        enemies[0].position = { x: p.position.x - 1.5, y: p.position.y, z: p.position.z + 11 };
+        enemies[0].yaw = Math.PI;
+      }
+      if (enemies[1]) {
+        enemies[1].position = { x: p.position.x + 2.2, y: p.position.y, z: p.position.z + 14 };
+        enemies[1].yaw = Math.PI;
+      }
+    },
+  };
+}
