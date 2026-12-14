@@ -10,6 +10,13 @@ import {
   WeaponSlot,
 } from '@cs16/shared';
 import { DUST_ARENA_MAP } from '../engine/mapAndPhysics';
+import {
+  BuyIconId,
+  HUD_ICONS,
+  LOBBY_COVER_SVG,
+  renderWeaponSvg,
+  TEAM_PREVIEW_ART,
+} from './csIcons';
 import { HUD_CSS } from './hudStyles';
 
 export interface HudCallbacks {
@@ -32,6 +39,14 @@ interface BuyEntry {
   kind: 'weapon' | 'equipment';
   weaponId?: WeaponId;
   equipId?: 'kevlar' | 'kevlarHelmet' | 'defuseKit' | 'ammo';
+  iconId: BuyIconId;
+  caliber: string;
+  damagePct: number;
+  ratePct: number;
+  accuracyPct: number;
+  penPct: number;
+  capacityText: string;
+  specialNote: string;
 }
 
 interface BuyCategory {
@@ -45,50 +60,260 @@ const BUY_CATEGORIES: BuyCategory[] = [
     catKey: '1',
     title: '1. Pistols',
     items: [
-      { key: '1', label: 'USP .45', price: WEAPON_SPECS.usp.price, teamRestriction: 'CT', kind: 'weapon', weaponId: 'usp' },
-      { key: '2', label: 'Glock 18', price: WEAPON_SPECS.glock.price, teamRestriction: 'T', kind: 'weapon', weaponId: 'glock' },
-      { key: '3', label: 'Desert Eagle', price: WEAPON_SPECS.deagle.price, teamRestriction: 'BOTH', kind: 'weapon', weaponId: 'deagle' },
+      {
+        key: '1',
+        label: 'USP .45 Tactical',
+        price: WEAPON_SPECS.usp.price,
+        teamRestriction: 'CT',
+        kind: 'weapon',
+        weaponId: 'usp',
+        iconId: 'usp',
+        caliber: '.45 ACP • Heckler & Koch',
+        damagePct: 42,
+        ratePct: 55,
+        accuracyPct: 82,
+        penPct: 51,
+        capacityText: '12 / 100',
+        specialNote: 'Right-Click: Attach / Remove Silencer',
+      },
+      {
+        key: '2',
+        label: 'Glock 18 Select Fire',
+        price: WEAPON_SPECS.glock.price,
+        teamRestriction: 'T',
+        kind: 'weapon',
+        weaponId: 'glock',
+        iconId: 'glock',
+        caliber: '9x19mm • Austria',
+        damagePct: 32,
+        ratePct: 62,
+        accuracyPct: 76,
+        penPct: 47,
+        capacityText: '20 / 120',
+        specialNote: 'Right-Click: Semi-Auto / 3-Round Burst',
+      },
+      {
+        key: '3',
+        label: 'Desert Eagle .50 AE',
+        price: WEAPON_SPECS.deagle.price,
+        teamRestriction: 'BOTH',
+        kind: 'weapon',
+        weaponId: 'deagle',
+        iconId: 'deagle',
+        caliber: '.50 Action Express • Magnum',
+        damagePct: 74,
+        ratePct: 42,
+        accuracyPct: 84,
+        penPct: 93,
+        capacityText: '7 / 35',
+        specialNote: '1-Tap Headshot Through Helmet',
+      },
     ],
   },
   {
     catKey: '2',
     title: '2. SMG',
     items: [
-      { key: '1', label: 'MP5 Navy', price: WEAPON_SPECS.mp5.price, teamRestriction: 'BOTH', kind: 'weapon', weaponId: 'mp5' },
+      {
+        key: '1',
+        label: 'MP5 Navy',
+        price: WEAPON_SPECS.mp5.price,
+        teamRestriction: 'BOTH',
+        kind: 'weapon',
+        weaponId: 'mp5',
+        iconId: 'mp5',
+        caliber: '9x19mm • Submachine Gun',
+        damagePct: 38,
+        ratePct: 92,
+        accuracyPct: 70,
+        penPct: 50,
+        capacityText: '30 / 120',
+        specialNote: '$600 Kill Award • High Mobility',
+      },
     ],
   },
   {
     catKey: '3',
     title: '3. Rifles',
     items: [
-      { key: '1', label: 'CV-47 (AK-47)', price: WEAPON_SPECS.ak47.price, teamRestriction: 'T', kind: 'weapon', weaponId: 'ak47' },
-      { key: '2', label: 'Maverick M4A1', price: WEAPON_SPECS.m4a1.price, teamRestriction: 'CT', kind: 'weapon', weaponId: 'm4a1' },
+      {
+        key: '1',
+        label: 'CV-47 (AK-47)',
+        price: WEAPON_SPECS.ak47.price,
+        teamRestriction: 'T',
+        kind: 'weapon',
+        weaponId: 'ak47',
+        iconId: 'ak47',
+        caliber: '7.62x39mm • Kalashnikov',
+        damagePct: 68,
+        ratePct: 78,
+        accuracyPct: 86,
+        penPct: 78,
+        capacityText: '30 / 90',
+        specialNote: '1-Tap Headshot vs Helmet',
+      },
+      {
+        key: '2',
+        label: 'Maverick M4A1',
+        price: WEAPON_SPECS.m4a1.price,
+        teamRestriction: 'CT',
+        kind: 'weapon',
+        weaponId: 'm4a1',
+        iconId: 'm4a1',
+        caliber: '5.56x45mm NATO • Carbine',
+        damagePct: 60,
+        ratePct: 84,
+        accuracyPct: 90,
+        penPct: 70,
+        capacityText: '30 / 90',
+        specialNote: 'Right-Click: Silencer Toggle',
+      },
     ],
   },
   {
     catKey: '4',
     title: '4. Sniper',
     items: [
-      { key: '1', label: 'AWP Magnum', price: WEAPON_SPECS.awp.price, teamRestriction: 'BOTH', kind: 'weapon', weaponId: 'awp' },
+      {
+        key: '1',
+        label: 'Magnum Sniper (AWP)',
+        price: WEAPON_SPECS.awp.price,
+        teamRestriction: 'BOTH',
+        kind: 'weapon',
+        weaponId: 'awp',
+        iconId: 'awp',
+        caliber: '.338 Lapua Magnum • Bolt-Action',
+        damagePct: 100,
+        ratePct: 18,
+        accuracyPct: 99,
+        penPct: 98,
+        capacityText: '10 / 30',
+        specialNote: 'Right-Click: 1x / 2x Zoom Scope',
+      },
     ],
   },
   {
     catKey: '5',
     title: '5. Equipment',
     items: [
-      { key: '1', label: 'Kevlar Vest', price: BUY_EQUIPMENT_PRICES.kevlar, teamRestriction: 'BOTH', kind: 'equipment', equipId: 'kevlar' },
-      { key: '2', label: 'Kevlar + Helmet', price: BUY_EQUIPMENT_PRICES.kevlarHelmet, teamRestriction: 'BOTH', kind: 'equipment', equipId: 'kevlarHelmet' },
-      { key: '3', label: 'Defuse Kit', price: BUY_EQUIPMENT_PRICES.defuseKit, teamRestriction: 'CT', kind: 'equipment', equipId: 'defuseKit' },
-      { key: '4', label: 'Refill Ammo', price: 0, teamRestriction: 'BOTH', kind: 'equipment', equipId: 'ammo' },
+      {
+        key: '1',
+        label: 'Kevlar Vest',
+        price: BUY_EQUIPMENT_PRICES.kevlar,
+        teamRestriction: 'BOTH',
+        kind: 'equipment',
+        equipId: 'kevlar',
+        iconId: 'kevlar',
+        caliber: 'Ballistic Body Armor',
+        damagePct: 0,
+        ratePct: 0,
+        accuracyPct: 0,
+        penPct: 65,
+        capacityText: '100 AP',
+        specialNote: 'Reduces Chest & Stomach Bullet Damage',
+      },
+      {
+        key: '2',
+        label: 'Kevlar + Helmet',
+        price: BUY_EQUIPMENT_PRICES.kevlarHelmet,
+        teamRestriction: 'BOTH',
+        kind: 'equipment',
+        equipId: 'kevlarHelmet',
+        iconId: 'kevlarHelmet',
+        caliber: 'Full Body + Cranial Protection',
+        damagePct: 0,
+        ratePct: 0,
+        accuracyPct: 0,
+        penPct: 100,
+        capacityText: '100 AP + H',
+        specialNote: 'Protects Against Rifle & Pistol Headshots',
+      },
+      {
+        key: '3',
+        label: 'Defuse Kit',
+        price: BUY_EQUIPMENT_PRICES.defuseKit,
+        teamRestriction: 'CT',
+        kind: 'equipment',
+        equipId: 'defuseKit',
+        iconId: 'defuseKit',
+        caliber: 'CT EOD Bomb Disposal Tool',
+        damagePct: 0,
+        ratePct: 0,
+        accuracyPct: 0,
+        penPct: 100,
+        capacityText: '5.0s Defuse',
+        specialNote: 'Halves C4 Defusal Time (10s -> 5s)',
+      },
+      {
+        key: '4',
+        label: 'Refill Ammo',
+        price: 0,
+        teamRestriction: 'BOTH',
+        kind: 'equipment',
+        equipId: 'ammo',
+        iconId: 'ammo',
+        caliber: 'Primary & Secondary Ammunition',
+        damagePct: 0,
+        ratePct: 0,
+        accuracyPct: 0,
+        penPct: 100,
+        capacityText: 'MAX RESERVE',
+        specialNote: 'Refills Reserve Magazines to Capacity',
+      },
     ],
   },
   {
     catKey: '6',
     title: '6. Grenades',
     items: [
-      { key: '1', label: 'HE Grenade', price: WEAPON_SPECS.hegrenade.price, teamRestriction: 'BOTH', kind: 'weapon', weaponId: 'hegrenade' },
-      { key: '2', label: 'Flashbang', price: WEAPON_SPECS.flashbang.price, teamRestriction: 'BOTH', kind: 'weapon', weaponId: 'flashbang' },
-      { key: '3', label: 'Smoke Grenade', price: WEAPON_SPECS.smokegrenade.price, teamRestriction: 'BOTH', kind: 'weapon', weaponId: 'smokegrenade' },
+      {
+        key: '1',
+        label: 'HE Grenade',
+        price: WEAPON_SPECS.hegrenade.price,
+        teamRestriction: 'BOTH',
+        kind: 'weapon',
+        weaponId: 'hegrenade',
+        iconId: 'hegrenade',
+        caliber: 'High-Explosive Fragmentation',
+        damagePct: 88,
+        ratePct: 25,
+        accuracyPct: 75,
+        penPct: 65,
+        capacityText: 'Max 1',
+        specialNote: 'Area Splash Damage • Press [5] to Equip',
+      },
+      {
+        key: '2',
+        label: 'Flashbang',
+        price: WEAPON_SPECS.flashbang.price,
+        teamRestriction: 'BOTH',
+        kind: 'weapon',
+        weaponId: 'flashbang',
+        iconId: 'flashbang',
+        caliber: 'M84 Stun Grenade',
+        damagePct: 5,
+        ratePct: 25,
+        accuracyPct: 80,
+        penPct: 0,
+        capacityText: 'Max 2',
+        specialNote: 'Blinds Enemies Looking Toward Detonation',
+      },
+      {
+        key: '3',
+        label: 'Smoke Grenade',
+        price: WEAPON_SPECS.smokegrenade.price,
+        teamRestriction: 'BOTH',
+        kind: 'weapon',
+        weaponId: 'smokegrenade',
+        iconId: 'smokegrenade',
+        caliber: 'M18 Obscuration Screen',
+        damagePct: 0,
+        ratePct: 25,
+        accuracyPct: 80,
+        penPct: 0,
+        capacityText: '15s Cloud',
+        specialNote: 'Blocks Bot AI Sight & Covers Crossings',
+      },
     ],
   },
 ];
@@ -106,13 +331,17 @@ export class GameHud implements HudPort {
 
   private lobbyDiff: BotDifficulty = 'normal';
   private lobbyBots = 5;
-  private activeBuyCat: string | null = null;
+  private lobbyPreviewTeam: Team = 'CT';
+  private selectedBuyCat = '3';
+  private buyKeyStep: 'root' | 'category' = 'root';
+  private previewEntry: BuyEntry = BUY_CATEGORIES[2].items[1];
+
   private lastSnapshot: MatchStateSnapshot | null = null;
   private lastKillFeedKey = '';
   private lastBuyRenderKey = '';
   private simClockSec = 0;
   private prevBrowserNowSec: number | null = null;
-  private prevPhase: string = 'LOBBY';
+  private prevPhase = 'LOBBY';
   private prevPhaseRemaining = 0;
 
   constructor(private callbacks: HudCallbacks) {}
@@ -131,65 +360,87 @@ export class GameHud implements HudPort {
       <div id="cs-hud-wrap">
         <div id="cs-flash-overlay"></div>
 
-        <!-- Lobby -->
+        <!-- Classic CS 1.6 Tactical Cover + VGUI Team Select Lobby -->
         <div id="cs-lobby">
-          <div class="cs-vgui-panel cs-lobby-card">
-            <h1 class="cs-lobby-title">COUNTER-STRIKE 1.6 ARENA</h1>
-            <div class="cs-lobby-sub">de_dust_arena • Tactical 5v5 Bot Match</div>
+          ${LOBBY_COVER_SVG}
+          <div class="cs-brand-header">
+            <div class="cs-brand-title">COUNTER-STRIKE 1.6</div>
+            <div class="cs-brand-sub">ARENA EDITION • de_dust2 TACTICAL BOT MATCH</div>
+          </div>
 
-            <div class="cs-lobby-row">
-              <div class="cs-lobby-label">Bot Difficulty</div>
-              <div class="cs-seg-group" id="lobby-diff-group">
-                <button class="cs-vgui-btn" data-diff="easy">Easy (简单)</button>
-                <button class="cs-vgui-btn active" data-diff="normal">Normal (普通)</button>
-                <button class="cs-vgui-btn" data-diff="hard">Hard (困难)</button>
+          <div class="cs-lobby-shell">
+            <div class="cs-main-menu-rail">
+              <button class="cs-menu-link highlight" id="menu-quick-play">New Game</button>
+              <button class="cs-menu-link" id="menu-join-ct">Play as CT (SAS)</button>
+              <button class="cs-menu-link" id="menu-join-t">Play as Terrorist</button>
+              <div class="cs-vgui-panel cs-menu-meta">
+                <div><strong>Map:</strong> de_dust2 (1:1 Arena)</div>
+                <div><strong>Rules:</strong> MR15 • First to 9 Wins</div>
+                <div><strong>Economy:</strong> $800 Start • Loss Bonus</div>
+                <div style="margin-top:6px;color:#ffd15c;">Press [1] CT or [2] T to Deploy</div>
               </div>
             </div>
 
-            <div class="cs-lobby-row">
-              <div class="cs-lobby-label">Team Size</div>
-              <div class="cs-seg-group" id="lobby-size-group">
-                <button class="cs-vgui-btn" data-size="1">1v1</button>
-                <button class="cs-vgui-btn" data-size="2">2v2</button>
-                <button class="cs-vgui-btn" data-size="3">3v3</button>
-                <button class="cs-vgui-btn" data-size="4">4v4</button>
-                <button class="cs-vgui-btn active" data-size="5">5v5</button>
+            <div class="cs-vgui-panel cs-team-window">
+              <div class="cs-vgui-titlebar">
+                <span>CHOOSE A TEAM — de_dust2</span>
+                <span>VGUI 1.6</span>
               </div>
-            </div>
+              <div class="cs-team-window-body">
+                <div class="cs-team-list">
+                  <button class="cs-vgui-btn cs-team-choice ct-choice selected" id="join-ct">
+                    <span>1. Counter-Terrorists</span>
+                    <span style="font-size:11px;opacity:0.8;">[CT]</span>
+                  </button>
+                  <button class="cs-vgui-btn cs-team-choice t-choice" id="join-t">
+                    <span>2. Terrorists</span>
+                    <span style="font-size:11px;opacity:0.8;">[T]</span>
+                  </button>
+                  <button class="cs-vgui-btn cs-team-choice" id="join-auto">
+                    <span>5. Auto-Select</span>
+                    <span style="font-size:11px;opacity:0.8;">[RND]</span>
+                  </button>
 
-            <div class="cs-team-grid">
-              <div class="cs-team-card ct" id="join-ct">
-                <h3>[1] COUNTER-TERRORISTS</h3>
-                <p>Defend Bomb Sites A &amp; B. Eliminate Terrorists or defuse the C4 explosive. Starting pistol: USP .45 Tactical.</p>
-              </div>
-              <div class="cs-team-card t" id="join-t">
-                <h3>[2] TERRORISTS</h3>
-                <p>Breach A or B and plant the C4 explosive, or eliminate all Counter-Terrorists. Starting pistol: Glock 18.</p>
-              </div>
-            </div>
+                  <div class="cs-vgui-inset cs-config-block">
+                    <div class="cs-config-label">Bot Difficulty</div>
+                    <div class="cs-seg-group" id="lobby-diff-group">
+                      <button class="cs-vgui-btn" data-diff="easy">Easy</button>
+                      <button class="cs-vgui-btn active" data-diff="normal">Normal</button>
+                      <button class="cs-vgui-btn" data-diff="hard">Hard</button>
+                    </div>
+                    <div class="cs-config-label" style="margin-top:4px;">Match Size</div>
+                    <div class="cs-seg-group" id="lobby-size-group">
+                      <button class="cs-vgui-btn" data-size="1">1v1</button>
+                      <button class="cs-vgui-btn" data-size="2">2v2</button>
+                      <button class="cs-vgui-btn" data-size="3">3v3</button>
+                      <button class="cs-vgui-btn" data-size="4">4v4</button>
+                      <button class="cs-vgui-btn active" data-size="5">5v5</button>
+                    </div>
+                  </div>
+                </div>
 
-            <div class="cs-controls-hint">
-              <strong>Controls:</strong> WASD Move • Shift Walk • Ctrl Crouch • Space Jump • LMB Fire • RMB Scope/Silencer/Burst • R Reload • 1-5 Weapons • Q Last Weapon • B Buy Menu • 4+LMB Plant C4 • E Defuse C4 • Tab Scoreboard • Esc Pause
+                <div class="cs-vgui-inset cs-briefing-pane" id="lobby-briefing"></div>
+              </div>
             </div>
           </div>
         </div>
 
-        <!-- Radar -->
+        <!-- Top-Left Classic Green Radar -->
         <div id="cs-radar-wrap">
-          <canvas id="cs-radar" width="172" height="172"></canvas>
+          <canvas id="cs-radar" width="166" height="166"></canvas>
         </div>
 
-        <!-- Top Score & Timer -->
+        <!-- Top-Center Score Strip -->
         <div id="cs-topbar">
           <div class="cs-score-strip">
             <span class="cs-score-ct" id="hud-ct-score">CT 0</span>
-            <span class="cs-timer-box" id="hud-timer">0:00</span>
+            <span class="cs-round-mid" id="hud-round-mid">RND 1/16</span>
             <span class="cs-score-t" id="hud-t-score">0 T</span>
           </div>
-          <div class="cs-round-sub" id="hud-round-sub">RND 1/16 • CT 5 vs T 5</div>
+          <div class="cs-round-sub" id="hud-round-sub">CT 5 vs T 5</div>
         </div>
 
-        <!-- Kill Feed -->
+        <!-- Top-Right Kill Feed with Weapon Silhouettes -->
         <div id="cs-killfeed"></div>
 
         <!-- Crosshair & Combat Feedback -->
@@ -204,6 +455,8 @@ export class GameHud implements HudPort {
         <div id="cs-scope">
           <div class="cs-scope-h"></div>
           <div class="cs-scope-v"></div>
+          <div class="cs-scope-ticks-h"></div>
+          <div class="cs-scope-ticks-v"></div>
           <div class="cs-scope-dot"></div>
         </div>
 
@@ -217,71 +470,102 @@ export class GameHud implements HudPort {
         </div>
         <div id="cs-dead-notice">YOU ARE DEAD — Spectating remaining round</div>
 
-        <!-- Bottom Left Status -->
+        <!-- Bottom-Left Classic Amber Health & Armor -->
         <div id="cs-status-left">
-          <div class="cs-money-row" id="hud-money">$800</div>
-          <div class="cs-vitals-row">
-            <span id="hud-hp">+ 100</span>
-            <span id="hud-armor">🛡 0</span>
-            <span id="hud-kit" class="cs-kit-badge" style="display:none;">KIT</span>
+          <div id="hud-kit" class="cs-kit-pill" style="display:none;">
+            ${HUD_ICONS.kit}
+            <span>DEFUSE KIT</span>
+          </div>
+          <div class="cs-vitals-row cs-hud-amber">
+            <div class="cs-vital-cell" id="hud-hp-cell">
+              ${HUD_ICONS.health}
+              <span id="hud-hp">100</span>
+            </div>
+            <div class="cs-vital-cell" id="hud-armor-cell">
+              <span id="hud-armor-icon">${HUD_ICONS.armor}</span>
+              <span id="hud-armor">0</span>
+            </div>
           </div>
         </div>
 
-        <!-- Bottom Right Ammo & Slots -->
+        <!-- Bottom-Center Classic Round Timer -->
+        <div id="cs-bottom-timer" class="cs-hud-amber">
+          <span id="hud-timer-icon">${HUD_ICONS.clock}</span>
+          <span id="hud-timer">1:55</span>
+        </div>
+
+        <!-- Bottom-Right Money & Ammo -->
         <div id="cs-status-right">
           <div class="cs-slots-row" id="hud-slots"></div>
           <div class="cs-weapon-mode" id="hud-weapon-mode"></div>
-          <div class="cs-ammo-row" id="hud-ammo">12 | 100</div>
+          <div class="cs-money-row" id="hud-money">$ 800</div>
+          <div class="cs-ammo-row cs-hud-amber" id="hud-ammo-wrap">
+            <span id="hud-ammo-mag">12</span>
+            <span class="cs-ammo-sep" id="hud-ammo-sep"></span>
+            <span class="cs-ammo-reserve" id="hud-ammo-res">100</span>
+            ${HUD_ICONS.bullet}
+          </div>
         </div>
 
-        <!-- Buy Menu -->
+        <!-- Classic 3-Column VGUI Buy Menu -->
         <div id="cs-buy-menu" class="cs-vgui-panel">
-          <div class="cs-buy-header">
-            <div>
-              <strong style="color:#ffb82e;font-size:16px;">BUY EQUIPMENT</strong>
-              <span style="font-size:12px;color:#adb5a3;margin-left:10px;" id="buy-hint">Click item or press Category (1-6) then Item (1-4)</span>
-            </div>
-            <div style="display:flex;align-items:center;gap:12px;">
-              <span id="buy-money" style="color:#6cd65c;font-weight:700;font-size:16px;">$800</span>
-              <button class="cs-vgui-btn" id="buy-close-btn">Close [B/Esc]</button>
-            </div>
+          <div class="cs-vgui-titlebar">
+            <span>BUY EQUIPMENT — VGUI MENU</span>
+            <span id="buy-money" style="color:#6cd65c;font-size:13px;">$800</span>
           </div>
-          <div class="cs-buy-cats" id="buy-cats"></div>
-          <div class="cs-buy-grid" id="buy-items"></div>
+          <div class="cs-buy-body">
+            <div class="cs-buy-col">
+              <div class="cs-buy-col-title">Categories [1-6]</div>
+              <div id="buy-cats" class="cs-buy-col"></div>
+              <button class="cs-vgui-btn" id="buy-close-btn" style="margin-top:auto;">0. Exit [B / Esc]</button>
+            </div>
+            <div class="cs-buy-col">
+              <div class="cs-buy-col-title" id="buy-items-title">Items [1-4]</div>
+              <div id="buy-items" class="cs-buy-col"></div>
+            </div>
+            <div class="cs-vgui-inset cs-buy-preview" id="buy-preview"></div>
+          </div>
+          <div class="cs-buy-footer">
+            <span id="buy-hint" style="color:#c5cbb8;">Press [1-6] Category -> [1-4] Buy • Or Click Any Item</span>
+            <span style="color:#ffd15c;">[0] Back • [B / Esc] Close</span>
+          </div>
         </div>
 
-        <!-- Scoreboard -->
-        <div id="cs-scoreboard" class="cs-vgui-panel">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
-            <strong style="color:#ffb82e;font-size:16px;">SCOREBOARD — de_dust_arena</strong>
-            <span id="sb-score-summary" style="font-size:13px;color:#c5cbbd;">CT 0 : 0 T</span>
+        <!-- Classic Tab Scoreboard -->
+        <div id="cs-scoreboard">
+          <div class="cs-vgui-titlebar">
+            <span>SCOREBOARD — de_dust2</span>
+            <span id="sb-score-summary">CT 0 : 0 T</span>
           </div>
-          <div id="sb-body"></div>
+          <div class="cs-sb-body" id="sb-body"></div>
         </div>
 
         <!-- Pause Menu -->
         <div id="cs-pause-menu" class="cs-vgui-panel">
-          <h2 style="color:#ffb82e;margin-bottom:14px;font-size:18px;">GAME PAUSED</h2>
-          <div style="display:flex;flex-direction:column;gap:10px;">
+          <div class="cs-vgui-titlebar">
+            <span>GAME PAUSED</span>
+            <span>CS 1.6 ARENA</span>
+          </div>
+          <div class="cs-modal-body" style="display:flex;flex-direction:column;gap:10px;">
             <button class="cs-vgui-btn" id="pause-resume" style="text-align:center;">Resume Game [Esc]</button>
-            <div class="cs-lobby-row" style="margin-bottom:0;">
-              <div class="cs-lobby-label">Switch Team</div>
-              <div class="cs-seg-group">
+            <div style="display:flex;align-items:center;gap:10px;">
+              <div class="cs-config-label" style="width:92px;">Switch Team</div>
+              <div class="cs-seg-group" style="flex:1;">
                 <button class="cs-vgui-btn" id="pause-team-ct">Join CT</button>
                 <button class="cs-vgui-btn" id="pause-team-t">Join T</button>
               </div>
             </div>
-            <div class="cs-lobby-row" style="margin-bottom:0;">
-              <div class="cs-lobby-label">Difficulty</div>
-              <div class="cs-seg-group" id="pause-diff-group">
+            <div style="display:flex;align-items:center;gap:10px;">
+              <div class="cs-config-label" style="width:92px;">Difficulty</div>
+              <div class="cs-seg-group" id="pause-diff-group" style="flex:1;">
                 <button class="cs-vgui-btn" data-pdiff="easy">Easy</button>
                 <button class="cs-vgui-btn" data-pdiff="normal">Normal</button>
                 <button class="cs-vgui-btn" data-pdiff="hard">Hard</button>
               </div>
             </div>
-            <div class="cs-lobby-row" style="margin-bottom:0;">
-              <div class="cs-lobby-label">Team Size</div>
-              <div class="cs-seg-group" id="pause-size-group">
+            <div style="display:flex;align-items:center;gap:10px;">
+              <div class="cs-config-label" style="width:92px;">Team Size</div>
+              <div class="cs-seg-group" id="pause-size-group" style="flex:1;">
                 <button class="cs-vgui-btn" data-psize="1">1v1</button>
                 <button class="cs-vgui-btn" data-psize="2">2v2</button>
                 <button class="cs-vgui-btn" data-psize="3">3v3</button>
@@ -295,16 +579,54 @@ export class GameHud implements HudPort {
 
         <!-- Match End -->
         <div id="cs-match-end" class="cs-vgui-panel">
-          <h2 id="me-title" style="color:#ffb82e;font-size:22px;margin-bottom:6px;">MATCH OVER</h2>
-          <p id="me-sub" style="font-size:14px;color:#d8dccf;margin-bottom:14px;"></p>
-          <div id="me-stats" style="font-size:12px;margin-bottom:16px;"></div>
-          <button class="cs-vgui-btn" id="me-restart" style="width:100%;text-align:center;font-size:15px;">Play Again</button>
+          <div class="cs-vgui-titlebar">
+            <span id="me-title">MATCH OVER</span>
+            <span>FINAL RESULTS</span>
+          </div>
+          <div class="cs-modal-body">
+            <p id="me-sub" style="font-size:13px;color:#ffd15c;margin-bottom:12px;"></p>
+            <div id="me-stats" class="cs-vgui-inset" style="padding:10px;font-size:12px;margin-bottom:14px;"></div>
+            <button class="cs-vgui-btn" id="me-restart" style="width:100%;text-align:center;font-size:14px;">Play Again</button>
+          </div>
         </div>
       </div>
     `;
 
+    this.renderLobbyBriefing();
     this.bindEvents();
     window.addEventListener('keydown', this.onKeyDown);
+  }
+
+  private renderLobbyBriefing(): void {
+    const el = this.root?.querySelector('#lobby-briefing');
+    if (!el) return;
+    const isCT = this.lobbyPreviewTeam === 'CT';
+    el.innerHTML = isCT
+      ? `${TEAM_PREVIEW_ART.CT}
+        <div class="cs-briefing-text">
+          <h3>COUNTER-TERRORIST FORCE</h3>
+          <p>Elite tactical counter-terrorism unit tasked with securing Bomb Sites A &amp; B on de_dust2.</p>
+          <div class="cs-briefing-specs">
+            <div><strong>Sidearm:</strong> USP .45 Tactical (Silenced)</div>
+            <div><strong>Exclusive Rifle:</strong> Maverick M4A1 ($3100)</div>
+            <div><strong>Special Gear:</strong> Defuse Kit ($200 — 5s Defuse)</div>
+            <div><strong>Objective:</strong> Eliminate T or Defuse C4</div>
+          </div>
+        </div>`
+      : `${TEAM_PREVIEW_ART.T}
+        <div class="cs-briefing-text">
+          <h3>TERRORIST FORCE</h3>
+          <p>Insurgent strike squad infiltrating de_dust2 to detonate the C4 explosive at Site A or B.</p>
+          <div class="cs-briefing-specs">
+            <div><strong>Sidearm:</strong> Glock 18 (Burst / Semi)</div>
+            <div><strong>Exclusive Rifle:</strong> CV-47 AK-47 ($2500)</div>
+            <div><strong>Special Gear:</strong> C4 Explosive (Slot 4)</div>
+            <div><strong>Objective:</strong> Plant &amp; Detonate C4 or Eliminate CT</div>
+          </div>
+        </div>`;
+
+    this.root?.querySelector('#join-ct')?.classList.toggle('selected', isCT);
+    this.root?.querySelector('#join-t')?.classList.toggle('selected', !isCT);
   }
 
   private bindEvents(): void {
@@ -330,15 +652,41 @@ export class GameHud implements HudPort {
       });
     });
 
-    this.root.querySelector('#join-ct')?.addEventListener('click', () => {
+    const joinCtBtn = this.root.querySelector('#join-ct');
+    const joinTBtn = this.root.querySelector('#join-t');
+
+    joinCtBtn?.addEventListener('mouseenter', () => {
+      this.lobbyPreviewTeam = 'CT';
+      this.renderLobbyBriefing();
+    });
+    joinTBtn?.addEventListener('mouseenter', () => {
+      this.lobbyPreviewTeam = 'T';
+      this.renderLobbyBriefing();
+    });
+
+    joinCtBtn?.addEventListener('click', () => {
       this.callbacks.onStartMatch('CT', this.lobbyDiff, this.lobbyBots);
     });
-    this.root.querySelector('#join-t')?.addEventListener('click', () => {
+    joinTBtn?.addEventListener('click', () => {
+      this.callbacks.onStartMatch('T', this.lobbyDiff, this.lobbyBots);
+    });
+    this.root.querySelector('#join-auto')?.addEventListener('click', () => {
+      const team: Team = Math.random() < 0.5 ? 'CT' : 'T';
+      this.callbacks.onStartMatch(team, this.lobbyDiff, this.lobbyBots);
+    });
+
+    this.root.querySelector('#menu-quick-play')?.addEventListener('click', () => {
+      this.callbacks.onStartMatch(this.lobbyPreviewTeam, this.lobbyDiff, this.lobbyBots);
+    });
+    this.root.querySelector('#menu-join-ct')?.addEventListener('click', () => {
+      this.callbacks.onStartMatch('CT', this.lobbyDiff, this.lobbyBots);
+    });
+    this.root.querySelector('#menu-join-t')?.addEventListener('click', () => {
       this.callbacks.onStartMatch('T', this.lobbyDiff, this.lobbyBots);
     });
 
     this.root.querySelector('#buy-close-btn')?.addEventListener('click', () => {
-      this.activeBuyCat = null;
+      this.buyKeyStep = 'root';
       this.callbacks.onCloseBuyMenu();
     });
 
@@ -381,6 +729,8 @@ export class GameHud implements HudPort {
         this.callbacks.onStartMatch('CT', this.lobbyDiff, this.lobbyBots);
       } else if (e.code === 'Digit2') {
         this.callbacks.onStartMatch('T', this.lobbyDiff, this.lobbyBots);
+      } else if (e.code === 'Digit5') {
+        this.callbacks.onStartMatch(Math.random() < 0.5 ? 'CT' : 'T', this.lobbyDiff, this.lobbyBots);
       }
       return;
     }
@@ -390,24 +740,41 @@ export class GameHud implements HudPort {
       if (digitMatch) {
         const num = digitMatch[1];
         if (num === '0') {
-          this.activeBuyCat = null;
-          this.lastBuyRenderKey = '';
+          if (this.buyKeyStep === 'category') {
+            this.buyKeyStep = 'root';
+            this.lastBuyRenderKey = '';
+          } else {
+            this.callbacks.onCloseBuyMenu();
+          }
           return;
         }
-        if (!this.activeBuyCat) {
-          this.activeBuyCat = num;
+        if (this.buyKeyStep === 'root') {
+          this.selectedBuyCat = num;
+          this.buyKeyStep = 'category';
+          const cat = BUY_CATEGORIES.find((c) => c.catKey === num);
+          const player = snap.actors.find((a) => a.isPlayer);
+          const firstValid = cat?.items.find(
+            (i) => i.teamRestriction === 'BOTH' || i.teamRestriction === player?.team
+          );
+          if (firstValid) this.previewEntry = firstValid;
           this.lastBuyRenderKey = '';
         } else {
-          const cat = BUY_CATEGORIES.find((c) => c.catKey === this.activeBuyCat);
-          const item = cat?.items.find((i) => i.key === num);
+          const cat = BUY_CATEGORIES.find((c) => c.catKey === this.selectedBuyCat);
+          const player = snap.actors.find((a) => a.isPlayer);
+          const visibleItems =
+            cat?.items.filter(
+              (i) => i.teamRestriction === 'BOTH' || i.teamRestriction === player?.team
+            ) ?? [];
+          const item = visibleItems[Number(num) - 1];
           if (item) {
+            this.previewEntry = item;
             this.executeBuy(item);
-            this.activeBuyCat = null;
+            this.buyKeyStep = 'root';
             this.lastBuyRenderKey = '';
           }
         }
       } else if (e.code === 'Backspace') {
-        this.activeBuyCat = null;
+        this.buyKeyStep = 'root';
         this.lastBuyRenderKey = '';
       }
     }
@@ -442,7 +809,8 @@ export class GameHud implements HudPort {
           : 0;
     } else if (
       this.prevBrowserNowSec !== null &&
-      snapshot.phase !== 'LOBBY'
+      snapshot.phase !== 'LOBBY' &&
+      snapshot.phase !== 'MATCH_END'
     ) {
       const dt = Math.min(0.05, Math.max(0.001, nowSec - this.prevBrowserNowSec));
       this.simClockSec += dt;
@@ -465,6 +833,7 @@ export class GameHud implements HudPort {
     setDisp('#cs-radar-wrap', showHud ? 'block' : 'none');
     setDisp('#cs-topbar', showHud ? 'flex' : 'none');
     setDisp('#cs-killfeed', showHud ? 'flex' : 'none');
+    setDisp('#cs-bottom-timer', showHud ? 'flex' : 'none');
     setDisp('#cs-status-left', showHud && player?.alive ? 'flex' : 'none');
     setDisp('#cs-status-right', showHud && player?.alive ? 'flex' : 'none');
     setDisp('#cs-buy-menu', snapshot.buyMenuOpen && !inLobby ? 'block' : 'none');
@@ -474,7 +843,7 @@ export class GameHud implements HudPort {
 
     if (inLobby) return;
 
-    this.renderTopBar(snapshot);
+    this.renderTopBarAndTimer(snapshot);
     this.renderKillFeed(snapshot, simNow);
     this.renderRadar(snapshot, player, simNow);
     this.renderCrosshairAndOverlays(snapshot, player, simNow);
@@ -487,7 +856,7 @@ export class GameHud implements HudPort {
     if (snapshot.buyMenuOpen && player) {
       this.renderBuyMenu(player);
     } else {
-      this.activeBuyCat = null;
+      this.buyKeyStep = 'root';
     }
 
     if (snapshot.scoreboardOpen) {
@@ -503,32 +872,43 @@ export class GameHud implements HudPort {
     }
   }
 
-  private renderTopBar(snapshot: MatchStateSnapshot): void {
+  private renderTopBarAndTimer(snapshot: MatchStateSnapshot): void {
     const ctEl = this.root?.querySelector('#hud-ct-score');
     const tEl = this.root?.querySelector('#hud-t-score');
-    const timerEl = this.root?.querySelector('#hud-timer') as HTMLElement | null;
+    const roundMidEl = this.root?.querySelector('#hud-round-mid');
     const subEl = this.root?.querySelector('#hud-round-sub');
+    const timerWrap = this.root?.querySelector('#cs-bottom-timer') as HTMLElement | null;
+    const timerIcon = this.root?.querySelector('#hud-timer-icon');
+    const timerEl = this.root?.querySelector('#hud-timer');
 
     if (ctEl) ctEl.textContent = `CT ${snapshot.ctScore}`;
     if (tEl) tEl.textContent = `${snapshot.tScore} T`;
-
-    if (timerEl) {
-      if (snapshot.phase === 'BOMB_PLANTED') {
-        timerEl.textContent = `C4 ${Math.ceil(snapshot.bomb.remainingSec)}s`;
-        timerEl.classList.add('urgent');
-      } else if (snapshot.phase === 'FREEZE') {
-        timerEl.textContent = `BUY ${Math.ceil(snapshot.phaseTimeRemainingSec)}`;
-        timerEl.classList.remove('urgent');
-      } else {
-        timerEl.textContent = formatClock(snapshot.phaseTimeRemainingSec);
-        timerEl.classList.toggle('urgent', snapshot.phaseTimeRemainingSec < 10 && snapshot.phase === 'LIVE');
-      }
+    if (roundMidEl) {
+      roundMidEl.textContent =
+        snapshot.phase === 'FREEZE'
+          ? `BUY TIME`
+          : `RND ${snapshot.roundNumber}/${snapshot.settings.maxRounds}`;
     }
 
     if (subEl) {
       const aliveCT = snapshot.actors.filter((a) => a.team === 'CT' && a.alive).length;
       const aliveT = snapshot.actors.filter((a) => a.team === 'T' && a.alive).length;
-      subEl.textContent = `RND ${snapshot.roundNumber}/${snapshot.settings.maxRounds} • CT ${aliveCT} vs T ${aliveT}`;
+      subEl.textContent = `CT ${aliveCT} alive • T ${aliveT} alive`;
+    }
+
+    if (timerWrap && timerEl && timerIcon) {
+      if (snapshot.phase === 'BOMB_PLANTED') {
+        timerIcon.innerHTML = HUD_ICONS.bomb;
+        timerEl.textContent = formatClock(snapshot.bomb.remainingSec);
+        timerWrap.classList.add('urgent');
+      } else {
+        timerIcon.innerHTML = HUD_ICONS.clock;
+        timerEl.textContent = formatClock(snapshot.phaseTimeRemainingSec);
+        timerWrap.classList.toggle(
+          'urgent',
+          snapshot.phase === 'LIVE' && snapshot.phaseTimeRemainingSec < 10
+        );
+      }
     }
   }
 
@@ -544,9 +924,9 @@ export class GameHud implements HudPort {
       .map((e) => {
         const kClass = e.killerTeam === 'CT' ? 'cs-ct-text' : 'cs-t-text';
         const vClass = e.victimTeam === 'CT' ? 'cs-ct-text' : 'cs-t-text';
-        const wName = WEAPON_SPECS[e.weaponId]?.shortName ?? e.weaponId;
-        const hs = e.headshot ? '<span class="cs-kf-hs">[HS]</span>' : '';
-        return `<div class="cs-kf-item"><span class="${kClass}">${e.killerName}</span><span class="cs-kf-weapon">${wName}</span>${hs}<span class="${vClass}">${e.victimName}</span></div>`;
+        const wSvg = renderWeaponSvg(e.weaponId, 'cs-kf-weapon-svg');
+        const hs = e.headshot ? HUD_ICONS.headshot : '';
+        return `<div class="cs-kf-item"><span class="${kClass}">${e.killerName}</span>${wSvg}${hs}<span class="${vClass}">${e.victimName}</span></div>`;
       })
       .join('');
   }
@@ -561,7 +941,7 @@ export class GameHud implements HudPort {
     const h = canvas.height;
     const cx = w / 2;
     const cy = h / 2;
-    const scale = 1.65;
+    const scale = 1.6;
 
     ctx.clearRect(0, 0, w, h);
     ctx.save();
@@ -569,18 +949,19 @@ export class GameHud implements HudPort {
     ctx.arc(cx, cy, cx - 2, 0, Math.PI * 2);
     ctx.clip();
 
-    // Crosshair grid lines
-    ctx.strokeStyle = 'rgba(130, 175, 120, 0.22)';
+    // Inner range ring + crosshairs (classic CS 1.6 radar aesthetic)
+    ctx.strokeStyle = 'rgba(135, 195, 130, 0.22)';
     ctx.lineWidth = 1;
     ctx.beginPath();
+    ctx.arc(cx, cy, cx * 0.52, 0, Math.PI * 2);
     ctx.moveTo(cx, 0);
     ctx.lineTo(cx, h);
     ctx.moveTo(0, cy);
     ctx.lineTo(w, cy);
     ctx.stroke();
 
-    // FOV Cone
-    ctx.fillStyle = 'rgba(160, 235, 160, 0.1)';
+    // FOV cone
+    ctx.fillStyle = 'rgba(160, 238, 160, 0.11)';
     ctx.beginPath();
     ctx.moveTo(cx, cy);
     ctx.arc(cx, cy, cx - 4, -Math.PI / 2 - 0.55, -Math.PI / 2 + 0.55);
@@ -598,8 +979,7 @@ export class GameHud implements HudPort {
     };
 
     // Map geometry silhouettes
-    ctx.fillStyle = 'rgba(120, 148, 110, 0.34)';
-    ctx.strokeStyle = 'rgba(170, 200, 160, 0.35)';
+    ctx.fillStyle = 'rgba(130, 168, 120, 0.32)';
     for (const box of DUST_ARENA_MAP.colliders) {
       const pts = [
         toRadar(box.minX, box.minZ),
@@ -620,7 +1000,7 @@ export class GameHud implements HudPort {
     ctx.textBaseline = 'middle';
     for (const site of DUST_ARENA_MAP.bombSites) {
       const [sx, sy] = toRadar(site.center.x, site.center.z);
-      ctx.fillStyle = 'rgba(255, 184, 46, 0.85)';
+      ctx.fillStyle = 'rgba(255, 184, 46, 0.9)';
       ctx.fillText(site.id, sx, sy);
     }
 
@@ -629,7 +1009,7 @@ export class GameHud implements HudPort {
       if (!a.alive || a.id === player.id) continue;
       const [ax, ay] = toRadar(a.position.x, a.position.z);
       if (a.team === player.team) {
-        ctx.fillStyle = '#4ef058';
+        ctx.fillStyle = '#5cf266';
         ctx.beginPath();
         ctx.arc(ax, ay, 3.5, 0, Math.PI * 2);
         ctx.fill();
@@ -645,7 +1025,7 @@ export class GameHud implements HudPort {
       }
     }
 
-    // C4 icon
+    // C4 marker
     if (snapshot.bomb.planted && snapshot.bomb.position) {
       const [bx, by] = toRadar(snapshot.bomb.position.x, snapshot.bomb.position.z);
       ctx.fillStyle = Math.floor(nowSec * 4) % 2 === 0 ? '#ff3b30' : '#ffb82e';
@@ -656,7 +1036,7 @@ export class GameHud implements HudPort {
         snapshot.actors.find((a) => a.id === snapshot.bomb.carrierId)?.position;
       if (bombPos) {
         const [bx, by] = toRadar(bombPos.x, bombPos.z);
-        ctx.fillStyle = '#ffb82e';
+        ctx.fillStyle = '#ffd15c';
         ctx.fillRect(bx - 3, by - 3, 6, 6);
       }
     }
@@ -664,7 +1044,7 @@ export class GameHud implements HudPort {
     // Self dot at center
     ctx.fillStyle = '#ffffff';
     ctx.beginPath();
-    ctx.arc(cx, cy, 3.5, 0, Math.PI * 2);
+    ctx.arc(cx, cy, 3.3, 0, Math.PI * 2);
     ctx.fill();
 
     ctx.restore();
@@ -750,7 +1130,13 @@ export class GameHud implements HudPort {
         const defuser = snapshot.actors.find((a) => a.id === snapshot.bomb.defusingActorId);
         text = `Defusing C4${defuser?.hasDefuseKit ? ' (Kit)' : ''}... ${pct}%`;
         progress = pct;
-      } else if (player && player.alive && snapshot.phase === 'LIVE' && player.team === 'T' && snapshot.bomb.carrierId === player.id) {
+      } else if (
+        player &&
+        player.alive &&
+        snapshot.phase === 'LIVE' &&
+        player.team === 'T' &&
+        snapshot.bomb.carrierId === player.id
+      ) {
         const inSite = DUST_ARENA_MAP.bombSites.find(
           (s) =>
             player.position.x >= s.minX &&
@@ -796,11 +1182,11 @@ export class GameHud implements HudPort {
       if (showRoundEnd) {
         banner.style.display = 'block';
         banner.textContent = snapshot.roundEndReason!;
-        banner.style.color = snapshot.winnerTeam === 'CT' ? '#72aee8' : '#ffb82e';
+        banner.style.color = snapshot.winnerTeam === 'CT' ? '#7cb8f8' : '#ffd15c';
       } else if (showRadio && snapshot.radioBanner) {
         banner.style.display = 'block';
         banner.textContent = snapshot.radioBanner.text;
-        banner.style.color = '#ffb82e';
+        banner.style.color = '#ffd15c';
       } else {
         banner.style.display = 'none';
       }
@@ -820,36 +1206,49 @@ export class GameHud implements HudPort {
   private renderPlayerStatus(player: ActorState, nowSec: number): void {
     const moneyEl = this.root?.querySelector('#hud-money');
     const hpEl = this.root?.querySelector('#hud-hp');
+    const hpCell = this.root?.querySelector('#hud-hp-cell');
     const armorEl = this.root?.querySelector('#hud-armor');
+    const armorIconEl = this.root?.querySelector('#hud-armor-icon');
     const kitEl = this.root?.querySelector('#hud-kit') as HTMLElement | null;
-    const ammoEl = this.root?.querySelector('#hud-ammo');
+    const ammoMagEl = this.root?.querySelector('#hud-ammo-mag');
+    const ammoSepEl = this.root?.querySelector('#hud-ammo-sep') as HTMLElement | null;
+    const ammoResEl = this.root?.querySelector('#hud-ammo-res');
     const modeEl = this.root?.querySelector('#hud-weapon-mode');
     const slotsEl = this.root?.querySelector('#hud-slots');
 
-    if (moneyEl) moneyEl.textContent = `$${player.money}`;
-    if (hpEl) {
-      hpEl.textContent = `+ ${player.hp}`;
-      hpEl.classList.toggle('low', player.hp <= 25);
+    if (moneyEl) moneyEl.textContent = `$ ${player.money}`;
+    if (hpEl && hpCell) {
+      hpEl.textContent = String(player.hp);
+      hpCell.classList.toggle('low', player.hp <= 25);
     }
-    if (armorEl) {
-      armorEl.textContent = `🛡 ${player.armor}${player.hasHelmet ? ' [H]' : ''}`;
+    if (armorEl && armorIconEl) {
+      armorEl.textContent = String(player.armor);
+      armorIconEl.innerHTML = player.hasHelmet ? HUD_ICONS.armorHelmet : HUD_ICONS.armor;
     }
     if (kitEl) {
-      kitEl.style.display = player.team === 'CT' && player.hasDefuseKit ? 'inline-block' : 'none';
+      kitEl.style.display = player.team === 'CT' && player.hasDefuseKit ? 'inline-flex' : 'none';
     }
 
     const active = player.weapons[player.activeSlot];
-    if (ammoEl) {
+    if (ammoMagEl && ammoSepEl && ammoResEl) {
       if (!active) {
-        ammoEl.textContent = '--';
+        ammoMagEl.textContent = '--';
+        ammoSepEl.style.display = 'none';
+        ammoResEl.textContent = '';
       } else {
         const spec = WEAPON_SPECS[active.id];
         if (spec.magazineSize === 0) {
-          ammoEl.textContent = spec.shortName.toUpperCase();
+          ammoMagEl.textContent = spec.shortName.toUpperCase();
+          ammoSepEl.style.display = 'none';
+          ammoResEl.textContent = '';
         } else if (spec.fireMode === 'utility') {
-          ammoEl.textContent = `${spec.shortName.toUpperCase()} x${active.ammoInMag}`;
+          ammoMagEl.textContent = spec.shortName.toUpperCase();
+          ammoSepEl.style.display = 'inline-block';
+          ammoResEl.textContent = `x${active.ammoInMag}`;
         } else {
-          ammoEl.textContent = `${active.ammoInMag} | ${active.ammoReserve}`;
+          ammoMagEl.textContent = String(active.ammoInMag);
+          ammoSepEl.style.display = 'inline-block';
+          ammoResEl.textContent = String(active.ammoReserve);
         }
       }
     }
@@ -883,68 +1282,118 @@ export class GameHud implements HudPort {
 
   private renderBuyMenu(player: ActorState): void {
     const moneyEl = this.root?.querySelector('#buy-money');
-    if (moneyEl) moneyEl.textContent = `$${player.money}`;
+    if (moneyEl) moneyEl.textContent = `$ ${player.money}`;
 
-    const key = `${player.team}_${player.money}_${player.armor}_${player.hasHelmet}_${player.hasDefuseKit}_${this.activeBuyCat ?? 'all'}`;
+    const key = `${player.team}_${player.money}_${player.armor}_${player.hasHelmet}_${player.hasDefuseKit}_${this.selectedBuyCat}_${this.buyKeyStep}_${this.previewEntry.label}`;
     if (key === this.lastBuyRenderKey) return;
     this.lastBuyRenderKey = key;
 
     const catsEl = this.root?.querySelector('#buy-cats');
+    const itemsTitleEl = this.root?.querySelector('#buy-items-title');
     const itemsEl = this.root?.querySelector('#buy-items');
     if (!catsEl || !itemsEl) return;
 
     catsEl.innerHTML = BUY_CATEGORIES.map(
       (cat) =>
-        `<button class="cs-vgui-btn ${this.activeBuyCat === cat.catKey ? 'active' : ''}" data-bcat="${cat.catKey}" style="text-align:center;">${cat.title}</button>`
+        `<button class="cs-vgui-btn ${this.selectedBuyCat === cat.catKey ? 'active' : ''}" data-bcat="${cat.catKey}">${cat.title}</button>`
     ).join('');
 
     catsEl.querySelectorAll('button').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const c = (btn as HTMLElement).dataset.bcat ?? null;
-        this.activeBuyCat = this.activeBuyCat === c ? null : c;
+        const c = (btn as HTMLElement).dataset.bcat ?? '1';
+        this.selectedBuyCat = c;
+        this.buyKeyStep = 'category';
+        const cat = BUY_CATEGORIES.find((x) => x.catKey === c);
+        const firstValid = cat?.items.find(
+          (i) => i.teamRestriction === 'BOTH' || i.teamRestriction === player.team
+        );
+        if (firstValid) this.previewEntry = firstValid;
         this.lastBuyRenderKey = '';
       });
     });
 
-    const visibleCats = this.activeBuyCat
-      ? BUY_CATEGORIES.filter((c) => c.catKey === this.activeBuyCat)
-      : BUY_CATEGORIES;
+    const activeCat = BUY_CATEGORIES.find((c) => c.catKey === this.selectedBuyCat) ?? BUY_CATEGORIES[0];
+    const items = activeCat.items.filter(
+      (i) => i.teamRestriction === 'BOTH' || i.teamRestriction === player.team
+    );
 
-    const entries: Array<{ catTitle: string; entry: BuyEntry }> = [];
-    for (const cat of visibleCats) {
-      for (const entry of cat.items) {
-        if (entry.teamRestriction !== 'BOTH' && entry.teamRestriction !== player.team) continue;
-        entries.push({ catTitle: cat.title, entry });
-      }
+    if (itemsTitleEl) {
+      itemsTitleEl.textContent = `${activeCat.title.slice(3)} — Click or Press [1-${items.length}]`;
     }
 
-    itemsEl.innerHTML = entries
-      .map(({ catTitle, entry }, idx) => {
+    if (!items.some((i) => i.label === this.previewEntry.label) && items[0]) {
+      this.previewEntry = items[0];
+    }
+
+    itemsEl.innerHTML = items
+      .map((entry, idx) => {
         const affordable = player.money >= entry.price;
-        const prefix = this.activeBuyCat ? `[${entry.key}] ` : '';
-        return `<button class="cs-vgui-btn cs-buy-item" data-bidx="${idx}" ${affordable ? '' : 'disabled'}>
-          <span>${prefix}${entry.label} <small style="color:#8f9a86;">(${catTitle.slice(3)})</small></span>
+        const selected = this.previewEntry.label === entry.label;
+        return `<button class="cs-vgui-btn cs-buy-item ${selected ? 'active' : ''}" data-bidx="${idx}" ${affordable ? '' : 'disabled'}>
+          <span>[${idx + 1}] ${entry.label}</span>
           <span class="cs-buy-price">$${entry.price}</span>
         </button>`;
       })
       .join('');
 
     itemsEl.querySelectorAll('button').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const idx = Number((btn as HTMLElement).dataset.bidx);
-        const picked = entries[idx]?.entry;
-        if (picked) {
-          this.executeBuy(picked);
-          this.lastBuyRenderKey = '';
+      const idx = Number((btn as HTMLElement).dataset.bidx);
+      const picked = items[idx];
+      if (!picked) return;
+      btn.addEventListener('mouseenter', () => {
+        if (this.previewEntry.label !== picked.label) {
+          this.previewEntry = picked;
+          this.renderBuyPreview(picked, player);
         }
       });
+      btn.addEventListener('click', () => {
+        this.previewEntry = picked;
+        this.executeBuy(picked);
+        this.lastBuyRenderKey = '';
+      });
     });
+
+    this.renderBuyPreview(this.previewEntry, player);
+  }
+
+  private renderBuyPreview(entry: BuyEntry, player: ActorState): void {
+    const previewEl = this.root?.querySelector('#buy-preview');
+    if (!previewEl) return;
+
+    const affordable = player.money >= entry.price;
+    const barRow = (label: string, pct: number) =>
+      pct > 0
+        ? `<div class="cs-stat-row"><span class="cs-stat-label">${label}</span><div class="cs-stat-bar"><div class="cs-stat-fill" style="width:${pct}%"></div></div></div>`
+        : '';
+
+    previewEl.innerHTML = `
+      <div>
+        <div class="cs-preview-art">
+          ${renderWeaponSvg(entry.iconId, 'cs-weapon-svg')}
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:4px;">
+          <strong style="color:#ffd15c;font-size:15px;">${entry.label}</strong>
+          <span style="color:${affordable ? '#6cd65c' : '#ff453a'};font-weight:700;">$${entry.price}</span>
+        </div>
+        <div style="font-size:11px;color:#9fad92;margin-bottom:10px;">${entry.caliber}</div>
+        ${barRow('DAMAGE', entry.damagePct)}
+        ${barRow('FIRE RATE', entry.ratePct)}
+        ${barRow('ACCURACY', entry.accuracyPct)}
+        ${barRow('ARMOR PEN', entry.penPct)}
+      </div>
+      <div style="border-top:1px solid #353f30;padding-top:8px;font-size:11px;color:#c7d0ba;line-height:1.5;">
+        <div><strong>CAPACITY:</strong> ${entry.capacityText}</div>
+        <div style="color:#e6ba52;">${entry.specialNote}</div>
+      </div>
+    `;
   }
 
   private renderScoreboard(snapshot: MatchStateSnapshot): void {
     const sumEl = this.root?.querySelector('#sb-score-summary');
     const bodyEl = this.root?.querySelector('#sb-body');
-    if (sumEl) sumEl.textContent = `CT ${snapshot.ctScore} : ${snapshot.tScore} T (Round ${snapshot.roundNumber})`;
+    if (sumEl) {
+      sumEl.textContent = `CT ${snapshot.ctScore} : ${snapshot.tScore} T  •  Round ${snapshot.roundNumber}/${snapshot.settings.maxRounds}`;
+    }
     if (!bodyEl) return;
 
     const renderTeam = (team: Team, title: string, color: string) => {
@@ -955,28 +1404,30 @@ export class GameHud implements HudPort {
         .map((a) => {
           const tags: string[] = [];
           tags.push(a.alive ? 'ALIVE' : 'DEAD');
-          if (snapshot.bomb.carrierId === a.id) tags.push('C4');
+          if (snapshot.bomb.carrierId === a.id) tags.push('BOMB');
           if (a.hasDefuseKit) tags.push('KIT');
+          const ping = a.isPlayer ? '5' : 'BOT';
           return `<tr class="${a.isPlayer ? 'cs-sb-me' : ''}">
             <td style="color:${color};font-weight:${a.isPlayer ? '700' : '500'};">${a.name}${a.isPlayer ? ' (YOU)' : ''}</td>
             <td>${tags.join(' • ')}</td>
             <td>${a.kills}</td>
             <td>${a.deaths}</td>
             <td style="color:#6cd65c;">$${a.money}</td>
+            <td style="color:#9aa38e;">${ping}</td>
           </tr>`;
         })
         .join('');
       return `
-        <div style="color:${color};font-weight:700;font-size:13px;margin:6px 0 4px;">${title}</div>
+        <div style="color:${color};font-weight:700;font-size:12px;margin:4px 0;">${title} (${list.length})</div>
         <table class="cs-sb-table">
-          <thead><tr><th>Name</th><th>Status</th><th>Kills</th><th>Deaths</th><th>Money</th></tr></thead>
+          <thead><tr><th>Player</th><th>Status</th><th>Score</th><th>Deaths</th><th>Money</th><th>Ping</th></tr></thead>
           <tbody>${rows}</tbody>
         </table>`;
     };
 
     bodyEl.innerHTML =
-      renderTeam('CT', 'COUNTER-TERRORISTS', '#72aee8') +
-      renderTeam('T', 'TERRORISTS', '#e89756');
+      renderTeam('CT', 'COUNTER-TERRORISTS', '#7cb8f8') +
+      renderTeam('T', 'TERRORISTS', '#f09c56');
   }
 
   private renderPauseMenu(snapshot: MatchStateSnapshot): void {
