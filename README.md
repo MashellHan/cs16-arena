@@ -1,39 +1,50 @@
 # CS 1.6 Arena
 
-A browser & native macOS first-person tactical shooter inspired by **Counter-Strike 1.6**, built with **TypeScript + Three.js + Web Audio** and packaged into a native **Swift + WKWebView macOS Desktop App (`CS 1.6 Arena.app`)** with zero external asset dependencies.
+A browser & native macOS first-person tactical shooter inspired by **Counter-Strike 1.6**, built with **TypeScript + Three.js + Web Audio** and packaged into a native **Swift + WKWebView macOS Desktop App (`CS 1.6 Arena.app`)** with zero external binary dependencies.
 
-## Features
+## Features (V2 High-Fidelity Remaster)
 
-- **Classic Tactical Map (`de_dust_arena`)**: Original industrial-desert layout paying homage to `de_dust2` — T Spawn, CT Spawn, Mid & Mid Doors, Catwalk, A Long, A Site, B Tunnels, B Site, crates, cover, ramps, elevated decks, and bomb site markings.
-- **Full 5v5 Bot Match & CS 1.6 Rules**:
-  - Choose **CT** or **T**, adjust team size (**1v1** to **5v5**) and Bot difficulty (**Easy / Normal / Hard**) from Lobby or Pause Menu.
-  - Round lifecycle: **Freeze Time** (`BUY`) → **Live** (`1:55`) → **Bomb Planted** (`40s` C4 fuse) → **Round End** → **Match End** (MR15 / First to 9).
-  - Classic Economy: `$800` pistol round start, kill awards per weapon, win/plant/defuse bonuses, escalating loss-streak compensation (`$1400` → `$3400`), `$16,000` cap.
-- **12 Authentic Weapons & Equipment (`B` Buy Menu)**:
-  - **Pistols**: USP .45 Tactical (silencer toggle), Glock 18 (3-round burst toggle), Desert Eagle .50 AE
-  - **SMG / Rifles / Sniper**: MP5 Navy, CV-47 (AK-47), Maverick M4A1 (silencer toggle), AWP Magnum (1x/2x zoom scope)
-  - **Utility & Gear**: Kevlar, Kevlar + Helmet, Defuse Kit (`5s` vs `10s`), HE Grenade, Flashbang, Smoke Grenade, C4 Explosive, Knife
-- **Tactical Combat & Procedural Audio/Visuals**:
-  - Hitbox zones (Head, Chest, Stomach, Limb), armor penetration & helmet checks, penetrable wooden crates/doors, dynamic crosshair spread, recoil patterns, muzzle flashes, tracers, bullet decals, and procedural Web Audio gunshots/footsteps/C4 beeps/radio callouts.
-  - VGUI-inspired HUD with live rotating radar minimap, kill feed, scoreboard (`Tab`), buy menu (`B`), and pause menu (`Esc`).
+- **1:1 `de_dust2`-Inspired Tactical Arena (`de_dust_arena`)**:
+  - Full classic layout: **T Spawn Terrace & Steps**, **Mid & Iconic Penetrable Wooden Mid Doors (with sniper gap)**, **Mid Xbox & Catwalk (A Short)**, **A Long Doors / Long / Pit / Car**, **A Site Elevated Deck & Ramps**, **B Tunnels**, **B Site**, **CT Spawn**, arches, windows, parapets, palm trees, and baked-style shadows.
+  - Procedural PBR sandstone, brick, concrete, wood crate, metal crate, and door textures with normal/roughness detail.
+- **Detailed First-Person Viewmodels & Tactical Hands**:
+  - Articulated gloved hands and camo sleeves holding detailed 3D weapons (**AK-47** wood stock & curved mag, **M4A1** carry handle & detachable silencer, **AWP** olive chassis & telescopic scope, **USP .45**, **Glock 18**, **Desert Eagle**, **MP5**, **Knife**, **C4**, **HE / Flash / Smoke Grenades**).
+  - Draw, walk-bob, fire recoil, muzzle flash, brass shell ejection, and reload tilt animations.
+- **Skeletal CT/T Character Models & Multi-Layer Audio**:
+  - Distinct CT (SAS navy armor + PASGT helmet + visor) and T (desert tactical vest + red bandana/wrap) rigs with walk, crouch, aim, and death animations.
+  - Weapon-specific multi-layer Web Audio gunshots, dryfire, reload clicks, footsteps, C4 beeps, and synthesized radio callouts.
+- **Classic CS 1.6 VGUI Lobby, 3-Column Buy Menu & Amber HUD**:
+  - Authentic VGUI olive-green translucent Lobby with Team Preview (`CT` / `T` / `Auto-Select`), Bot Difficulty (`Easy` / `Normal` / `Hard`), and Match Size (`1v1`–`5v5`).
+  - 3-Column VGUI Buy Menu (`B` key) with category tree (`1-6`), quick-buy number keys, and right-hand weapon silhouette + ballistic stats preview.
+  - Classic amber HUD (Health, Armor + Helmet icon, Defuse Kit badge, Round Timer, Money, Magazine/Reserve Ammo), green circular radar, weapon-silhouette Kill Feed, `Tab` scoreboard, and AWP 1x/2x zoom scope reticle.
+- **Full CS 1.6 Rules, Economy & Bot AI**:
+  - Freeze Time → Live (`1:55`) → C4 Plant (`40s` fuse) → Defuse (`5s` with Kit / `10s` without) → MR15 (First to 9).
+  - `$800` pistol start, weapon kill awards, win/plant/defuse bonuses, escalating loss-streak compensation, `$16,000` cap, and waypoint + line-of-sight Bot AI.
+- **Optional Asset Pack / Xash3D Extension Hook**:
+  - `packages/shared/src/contracts.ts` defines `AssetPackManifest` and `EngineAssetPackHook` (`xash3dCompatible?: boolean`) so external user-supplied texture/sound packs can be registered cleanly without bundling proprietary assets.
 - **Dual-Platform Delivery**:
   - **Web Client**: Vite + TypeScript + Three.js (`apps/web/dist`).
-  - **macOS Native App**: `dist/CS 1.6 Arena.app` — Swift + `WKWebView` with an embedded `127.0.0.1` loopback HTTP server (`Network.framework`), native Pointer Lock / `CGAssociateMouseAndMouseCursorPosition` mouse-delta bridge, automatic Web Audio unlock, `Cmd+F` fullscreen toggle, and `Esc`/`Tab` key forwarding without system beeps.
+  - **macOS Native App**: `dist/CS 1.6 Arena.app` — Swift + `WKWebView` with an embedded `127.0.0.1` loopback HTTP server (`Network.framework`), native Pointer Lock / `CGAssociateMouseAndMouseCursorPosition` delta bridge, automatic audio unlock, `Cmd+F` fullscreen toggle, and `Esc`/`Tab` forwarding without system beeps.
 
 ---
 
-## Screenshots
+## Screenshots (V2 Remaster)
 
-### Web Client — Lobby & Team Selection
-![Web Lobby](docs/screenshots/web-lobby.png)
+### Classic VGUI Lobby & Team Select
+![VGUI Lobby](docs/screenshots/web-lobby.png)
 
-### Web Client — 3D Arena & VGUI HUD
+### `de_dust2` Mid Doors, Tactical Hands & Amber HUD
 ![Web Gameplay](docs/screenshots/web-gameplay.png)
 
-### Web Client — Buy Menu (`B`), Scoreboard (`Tab`) & Pause (`Esc`)
-| Buy Menu | Scoreboard | Pause Menu |
-| :---: | :---: | :---: |
-| ![Buy Menu](docs/screenshots/web-buymenu.png) | ![Scoreboard](docs/screenshots/web-scoreboard.png) | ![Pause Menu](docs/screenshots/web-pause.png) |
+### First-Person Weapons & AWP Scope
+| M4A1 Silenced (CT) | CV-47 / AK-47 (T) | AWP Magnum | AWP Scope (1x Zoom) |
+| :---: | :---: | :---: | :---: |
+| ![M4A1](docs/screenshots/web-m4a1.png) | ![AK-47](docs/screenshots/web-ak47.png) | ![AWP](docs/screenshots/web-awp.png) | ![AWP Scope](docs/screenshots/web-awp-scope.png) |
+
+### Bot Combat, VGUI Buy Menu, Scoreboard & Pause
+| Mid Bot Combat | 3-Column VGUI Buy Menu (`B`) | Scoreboard (`Tab`) | Pause Menu (`Esc`) |
+| :---: | :---: | :---: | :---: |
+| ![Bot Combat](docs/screenshots/web-combat.png) | ![Buy Menu](docs/screenshots/web-buymenu.png) | ![Scoreboard](docs/screenshots/web-scoreboard.png) | ![Pause Menu](docs/screenshots/web-pause.png) |
 
 ### macOS Native Desktop App (`CS 1.6 Arena.app`)
 ![macOS App](docs/screenshots/mac-app.png)
@@ -62,7 +73,7 @@ pnpm install
   ```
 
 ### 3. Run or Build macOS Native App
-- **Double-click to launch** the pre-built bundle:
+- **Double-click or open** the pre-built bundle:
   ```bash
   open "dist/CS 1.6 Arena.app"
   ```
@@ -89,7 +100,7 @@ pnpm install
 | `1` `2` `3` `4` `5` | Select Primary / Secondary / Knife / C4 / Grenades (press `5` again to cycle grenades) |
 | `Q` / `Mouse Wheel` | Quick-Switch Last Weapon / Cycle Slots |
 | `E` (hold) | Defuse Planted C4 (`5s` with Defuse Kit, `10s` without) |
-| `B` | Open / Close Buy Menu (press `1-6` then `1-4` for quick-buy) |
+| `B` | Open / Close VGUI Buy Menu (`1-6` category, `1-4` item) |
 | `Tab` (hold) | View Scoreboard |
 | `Esc` | Close Buy Menu / Open Pause Menu (Switch Team, Difficulty, Bot Count) |
 | `Cmd + F` (macOS App) | Toggle Full Screen |
@@ -100,17 +111,19 @@ pnpm install
 
 ```text
 cs16-arena/
-├── packages/shared/       # Shared TypeScript types, weapon specs, economy rules, port contracts
+├── packages/shared/       # Shared TypeScript types, weapon specs, economy rules, port & asset-pack contracts
 ├── apps/web/              # Vite + Three.js engine, gameplay, AI, Web Audio, VGUI HUD & Vitest suite
-│   ├── src/engine/        # Dust2-inspired map geometry, AABB/hitbox physics, procedural 3D renderer
+│   ├── src/engine/        # Dust2 architecture, map decor, AABB/hitbox physics, PBR textures, viewmodel
 │   ├── src/gameplay/      # Match state machine, damage/spread math, bot AI navigation
 │   ├── src/audio/         # Procedural Web Audio synthesizer (weapons, C4, radio, footsteps)
-│   ├── src/ui/            # CS 1.6 VGUI-style HUD, radar, buy menu, scoreboard
+│   ├── src/ui/            # Classic CS 1.6 VGUI lobby, 3-column buy menu, amber HUD, SVG icons
 │   └── tests/             # Vitest automated unit tests
 ├── apps/macos/            # Native Swift + WKWebView wrapper & loopback HTTP server
 ├── scripts/
 │   ├── start-web.sh       # Build & launch Web preview server
-│   └── build-mac.sh       # Build Web bundle, generate AppIcon.icns, compile & sign .app
+│   ├── build-mac.sh       # Build Web bundle, generate AppIcon.icns, compile & sign .app
+│   ├── verify-mac.sh      # Codesign & loopback HTTP verification for CS 1.6 Arena.app
+│   └── verify-v2.mjs      # Headless Chromium WebGL multi-scene screenshot & zero-error check
 └── docs/screenshots/      # Real runtime verification screenshots
 ```
 
@@ -126,7 +139,7 @@ pnpm typecheck && pnpm test && pnpm build && bash scripts/build-mac.sh
 
 Latest verified checks:
 - `pnpm typecheck` — `@cs16/shared` and `@cs16/web` TypeScript type-check passed (`tsc --noEmit`).
-- `pnpm test` — 5 Vitest suites, **24 tests passed** (weapon specs, damage/armor/headshot math, economy & loss-streak escalation, AABB collision/raycast/smoke LOS, map waypoint connectivity, C4 plant/defuse/explosion lifecycle, Bot AI sight & navigation).
+- `pnpm test` — **6 Vitest suites, 26 tests passed** (weapon specs, V2 viewmodels & `de_dust2` architecture, damage/armor/headshot math, economy & loss-streak escalation, AABB collision/raycast/smoke LOS, waypoint connectivity, C4 plant/defuse/explosion lifecycle, Bot AI sight & navigation).
 - `pnpm build` — Vite production bundle built cleanly to `apps/web/dist`.
-- `bash scripts/build-mac.sh` — Compiled and signed `dist/CS 1.6 Arena.app` (`codesign --verify --deep --strict` passed).
-- Headless Chromium & live macOS `WKWebView` / `CS16Arena` verification — Verified WebGL canvas rendering, Lobby → CT match start, Buy Menu (`B`), Scoreboard (`Tab`), Pause Menu (`Esc`), `127.0.0.1` loopback HTTP server, and zero JS page errors.
+- `bash scripts/build-mac.sh` & `bash scripts/verify-mac.sh` — Compiled, ad-hoc signed (`codesign --verify --deep --strict`), launched `dist/CS 1.6 Arena.app`, and verified loopback `127.0.0.1` asset serving with zero errors.
+- `node scripts/verify-v2.mjs` — Verified all 10 WebGL scenes (Lobby, Gameplay, Buy Menu, Scoreboard, Pause, Bot Combat, M4A1, AK-47, AWP, AWP Scope) with `0` console errors, `0` page errors, and `0` HTTP errors.
