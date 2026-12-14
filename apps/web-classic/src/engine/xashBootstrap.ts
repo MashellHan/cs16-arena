@@ -876,13 +876,23 @@ export class XashClassicEngine implements ClassicEnginePort {
       team: 'CT' | 'T' | 'AUTO';
     }
   ): Promise<void> {
-    // Wait only if "Time to first frame" wasn't already printed synchronously inside xash.main()
+    // Wait briefly for the first rendered frame (do NOT rely solely on xash.waitLog
+    // because removing -dev 2 silences "Time to first frame" and xash.waitLog only checks
+    // timeouts when a new log arrives!)
     if (!this.firstFrameSeen) {
-      try {
-        await xash.waitLog('Time to first frame', undefined, 8000);
-      } catch {
-        await new Promise<void>((r) => setTimeout(r, 400));
-      }
+      await new Promise<void>((r) => {
+        const timer = setTimeout(r, 900);
+        void xash.waitLog('Time to first frame', undefined, 900).then(
+          () => {
+            clearTimeout(timer);
+            r();
+          },
+          () => {
+            clearTimeout(timer);
+            r();
+          }
+        );
+      });
     }
     if (!this.isRunning()) return;
 
@@ -894,21 +904,23 @@ export class XashClassicEngine implements ClassicEnginePort {
     this.exec('hostname "CS 1.6 Arena Classic"');
     this.exec(`map ${cfg.map}`);
 
-    // Wait for server activation & player spawn before setting mp_* / team / bots
+    // Wait for server activation & player spawn with a real JS deadline fallback
     if (!this.enteredGameSeen) {
-      try {
-        await Promise.race([
-          xash.waitLog('client connected', undefined, 12000),
-          xash.waitLog('entered the game', undefined, 12000),
-          xash.waitLog('ClientPutInServer', undefined, 12000),
-        ]);
-      } catch {
-        await new Promise<void>((r) => setTimeout(r, 1500));
-      }
+      await new Promise<void>((r) => {
+        const deadline = Date.now() + 2600;
+        const poll = () => {
+          if (!this.isRunning() || this.enteredGameSeen || Date.now() >= deadline) {
+            r();
+            return;
+          }
+          setTimeout(poll, 120);
+        };
+        poll();
+      });
     }
     if (!this.isRunning()) return;
 
-    await new Promise<void>((r) => setTimeout(r, 500));
+    await new Promise<void>((r) => setTimeout(r, 700));
     if (!this.isRunning()) return;
 
     this.exec('mp_autoteambalance 0');
@@ -920,12 +932,12 @@ export class XashClassicEngine implements ClassicEnginePort {
     // Select team & class directly via menuselect so player spawns armed with HUD
     const teamMenuCode = cfg.team === 'T' ? 1 : cfg.team === 'CT' ? 2 : 5;
     this.exec(`menuselect ${teamMenuCode}`);
-    await new Promise<void>((r) => setTimeout(r, 450));
+    await new Promise<void>((r) => setTimeout(r, 500));
     if (!this.isRunning()) return;
     this.exec('menuselect 1');
 
     // Wait for player spawn settle, then add bots and restore balance
-    await new Promise<void>((r) => setTimeout(r, 500));
+    await new Promise<void>((r) => setTimeout(r, 600));
     if (!this.isRunning()) return;
 
     this.exec('bot_join_after_player 1');
