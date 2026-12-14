@@ -1,79 +1,1005 @@
+import { Xash3D, type Xash3DRenderer } from 'xash3d-fwgs';
+import { Unzip, UnzipInflate, zipSync } from 'fflate';
 import type {
   AssetProgress,
+  AssetStage,
   ClassicAssetMeta,
   ClassicBootConfig,
   ClassicEnginePort,
   ClassicTeam,
 } from '../types';
 
-/**
- * V3-1 Contract Stub for Xash3D-FWGS + cs16-client + YaPB bootstrap.
- * cs-engine implements the full WebAssembly / IndexedDB / Emscripten FS / SDL_SetRelativeMouseMode logic in V3-2.
- */
-export class XashClassicEngine implements ClassicEnginePort {
-  private currentMap = 'de_dust2';
+export type { AssetProgress, AssetStage, ClassicAssetMeta, ClassicBootConfig, ClassicEnginePort, ClassicTeam };
 
-  onLog(_cb: (line: string) => void): () => void {
-    return () => {};
+interface CapturedWasmExports {
+  SDL_SetRelativeMouseMode?: (enabled: number) => number;
+  SDL_GetRelativeMouseMode?: () => number;
+  SDL_SetWindowGrab?: (windowPtr: number, grabbed: number) => void;
+  SDL_ShowCursor?: (toggle: number) => number;
+  [key: string]: unknown;
+}
+
+interface EmscriptenFS {
+  mkdir(path: string, mode?: number): void;
+  mkdirTree(path: string, mode?: number): void;
+  writeFile(path: string, data: Uint8Array | string): void;
+  symlink(oldpath: string, newpath: string): void;
+  chdir(path: string): void;
+  analyzePath(path: string): { exists: boolean };
+}
+
+interface UnpackedAssets {
+  meta: ClassicAssetMeta;
+  files: Map<string, Uint8Array>;
+}
+
+interface StoredArchiveRecord {
+  meta: ClassicAssetMeta;
+  archiveBytes: ArrayBuffer;
+}
+
+const IDB_NAME = 'cs16-classic-assets-v1';
+const IDB_STORE = 'archives';
+const IDB_KEY = 'active-archive';
+
+const SKIPPED_EXTENSIONS = new Set([
+  'exe', 'dll', 'so', 'dylib', 'pdb', 'lib', 'exp', 'msi', 'bat', 'sh', 'cmd', 'com',
+]);
+
+function normalizeBaseUrl(customBase?: string): string {
+  if (customBase) {
+    return customBase.endsWith('/') ? customBase : `${customBase}/`;
+  }
+  if (typeof window !== 'undefined') {
+    const baseTag = document.querySelector('base')?.getAttribute('href');
+    if (baseTag) return new URL(baseTag, window.location.href).href;
+    return new URL('./', window.location.href).href;
+  }
+  return '/';
+}
+
+function resolveUrl(relPath: string, baseUrl?: string): string {
+  const clean = relPath.replace(/^\/+/, '');
+  return new URL(clean, normalizeBaseUrl(baseUrl)).href;
+}
+
+function normalizeGameAssetPath(rawPath: string): string | null {
+  const slash = rawPath.replace(/\\/g, '/').replace(/^\/+/, '');
+  if (!slash || slash.endsWith('/')) return null;
+
+  const lower = slash.toLowerCase();
+  const cstrikeIdx = lower.indexOf('cstrike/');
+  const valveIdx = lower.indexOf('valve/');
+
+  let rel: string | null = null;
+  if (cstrikeIdx === 0 || (cstrikeIdx > 0 && lower[cstrikeIdx - 1] === '/')) {
+    rel = slash.slice(cstrikeIdx);
+  } else if (valveIdx === 0 || (valveIdx > 0 && lower[valveIdx - 1] === '/')) {
+    rel = slash.slice(valveIdx);
+  } else {
+    return null;
   }
 
-  onStatus(_cb: (ev: AssetProgress) => void): () => void {
-    return () => {};
+  if (rel.includes('..')) return null;
+
+  const dot = rel.lastIndexOf('.');
+  if (dot > rel.lastIndexOf('/')) {
+    const ext = rel.slice(dot + 1).toLowerCase();
+    if (SKIPPED_EXTENSIONS.has(ext) || ext === 'bin' || ext === 'dmg' || ext === 'zip') {
+      return null;
+    }
+  }
+
+  // Never let user archive overwrite engine extras.pk3
+  const relLower = rel.toLowerCase();
+  if (relLower === 'cstrike/extras.pk3' || relLower === 'valve/extras.pk3') {
+    return null;
+  }
+
+  return rel;
+}
+
+function collectMapsAndMeta(
+  files: Map<string, Uint8Array>,
+  sourceName: string,
+  byteLength: number
+): ClassicAssetMeta {
+  const mapsSet = new Set<string>();
+  let hasCstrike = false;
+  let hasValve = false;
+
+  for (const key of files.keys()) {
+    const lower = key.toLowerCase();
+    if (lower.startsWith('cstrike/')) hasCstrike = true;
+    if (lower.startsWith('valve/')) hasValve = true;
+    if (lower.startsWith('cstrike/maps/') && lower.endsWith('.bsp')) {
+      const name = key.slice('cstrike/maps/'.length, -4);
+      if (name && !name.includes('/')) {
+        mapsSet.add(name);
+      }
+    }
+  }
+
+  const maps = Array.from(mapsSet).sort((a, b) => {
+    if (a === 'de_dust2') return -1;
+    if (b === 'de_dust2') return 1;
+    return a.localeCompare(b);
+  });
+
+  return {
+    sourceName,
+    byteLength,
+    fileCount: files.size,
+    maps,
+    hasDust2: maps.includes('de_dust2'),
+    hasCstrike,
+    hasValve,
+    savedAt: Date.now(),
+  };
+}
+
+function openAssetDb(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    if (typeof indexedDB === 'undefined') {
+      reject(new Error('IndexedDB unavailable in this environment'));
+      return;
+    }
+    const req = indexedDB.open(IDB_NAME, 1);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(IDB_STORE)) {
+        db.createObjectStore(IDB_STORE);
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error ?? new Error('Failed to open IndexedDB'));
+  });
+}
+
+export async function getCachedAssetMeta(): Promise<ClassicAssetMeta | null> {
+  try {
+    const db = await openAssetDb();
+    return await new Promise<ClassicAssetMeta | null>((resolve) => {
+      const tx = db.transaction(IDB_STORE, 'readonly');
+      const req = tx.objectStore(IDB_STORE).get(IDB_KEY);
+      req.onsuccess = () => {
+        const val = req.result as StoredArchiveRecord | undefined;
+        resolve(val?.meta ?? null);
+      };
+      req.onerror = () => resolve(null);
+      tx.oncomplete = () => db.close();
+    });
+  } catch {
+    return null;
+  }
+}
+
+export async function clearAssetCache(): Promise<void> {
+  try {
+    const db = await openAssetDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(IDB_STORE, 'readwrite');
+      const req = tx.objectStore(IDB_STORE).delete(IDB_KEY);
+      req.onsuccess = () => resolve();
+      req.onerror = () => reject(req.error ?? new Error('Failed to clear cache'));
+      tx.oncomplete = () => db.close();
+    });
+  } catch {
+    // Ignore if IDB unavailable
+  }
+}
+
+async function saveArchiveToIndexedDB(
+  archiveBytes: ArrayBuffer,
+  meta: ClassicAssetMeta
+): Promise<void> {
+  try {
+    const db = await openAssetDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(IDB_STORE, 'readwrite');
+      const record: StoredArchiveRecord = { meta, archiveBytes };
+      const req = tx.objectStore(IDB_STORE).put(record, IDB_KEY);
+      req.onsuccess = () => resolve();
+      req.onerror = () => reject(req.error ?? new Error('Failed to save cache'));
+      tx.oncomplete = () => db.close();
+    });
+  } catch {
+    // Non-fatal if storage quota exceeded
+  }
+}
+
+async function readArchiveFromIndexedDB(): Promise<StoredArchiveRecord | null> {
+  try {
+    const db = await openAssetDb();
+    return await new Promise<StoredArchiveRecord | null>((resolve) => {
+      const tx = db.transaction(IDB_STORE, 'readonly');
+      const req = tx.objectStore(IDB_STORE).get(IDB_KEY);
+      req.onsuccess = () => resolve((req.result as StoredArchiveRecord | undefined) ?? null);
+      req.onerror = () => resolve(null);
+      tx.oncomplete = () => db.close();
+    });
+  } catch {
+    return null;
+  }
+}
+
+async function extractZipStream(
+  source: Uint8Array | Blob | ReadableStream<Uint8Array>,
+  sourceName: string,
+  totalBytes?: number,
+  collectRawBuffer = true,
+  onProgress?: (ev: AssetProgress) => void
+): Promise<{ assets: UnpackedAssets; rawArchive: ArrayBuffer | null }> {
+  const files = new Map<string, Uint8Array>();
+  const rawChunks: Uint8Array[] = [];
+  let loadedBytes = 0;
+  let lastNotifyAt = 0;
+
+  const unzip = new Unzip((file) => {
+    const norm = normalizeGameAssetPath(file.name);
+    if (!norm) return;
+
+    const parts: Uint8Array[] = [];
+    let size = 0;
+
+    file.ondata = (err, data, final) => {
+      if (err) return;
+      if (data && data.length > 0) {
+        parts.push(data);
+        size += data.length;
+      }
+      if (final) {
+        const merged = new Uint8Array(size);
+        let offset = 0;
+        for (const p of parts) {
+          merged.set(p, offset);
+          offset += p.length;
+        }
+        files.set(norm, merged);
+      }
+    };
+    file.start();
+  });
+  unzip.register(UnzipInflate);
+
+  const feedChunk = (chunk: Uint8Array, isFinal: boolean) => {
+    if (collectRawBuffer) {
+      rawChunks.push(chunk);
+    }
+    loadedBytes += chunk.byteLength;
+    unzip.push(chunk, isFinal);
+
+    const now = performance.now();
+    if (isFinal || now - lastNotifyAt >= 60) {
+      lastNotifyAt = now;
+      onProgress?.({
+        stage: 'extracting',
+        message: `正在流式解压 ${sourceName} (${files.size} 个文件)...`,
+        loadedBytes,
+        totalBytes,
+        fileCount: files.size,
+      });
+    }
+  };
+
+  if (source instanceof Uint8Array) {
+    const chunkSize = 2 * 1024 * 1024;
+    for (let offset = 0; offset < source.byteLength; offset += chunkSize) {
+      const end = Math.min(source.byteLength, offset + chunkSize);
+      feedChunk(source.subarray(offset, end), end >= source.byteLength);
+      if (end < source.byteLength) {
+        await new Promise((r) => setTimeout(r, 0));
+      }
+    }
+    if (source.byteLength === 0) unzip.push(new Uint8Array(0), true);
+  } else {
+    const stream = source instanceof Blob ? source.stream() : source;
+    const reader = stream.getReader();
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) {
+        unzip.push(new Uint8Array(0), true);
+        break;
+      }
+      if (value && value.byteLength > 0) {
+        feedChunk(value, false);
+      }
+    }
+  }
+
+  let rawArchive: ArrayBuffer | null = null;
+  let archiveLength = loadedBytes;
+  if (collectRawBuffer) {
+    const totalRaw = rawChunks.reduce((acc, c) => acc + c.byteLength, 0);
+    const rawBuf = new Uint8Array(totalRaw);
+    let pos = 0;
+    for (const c of rawChunks) {
+      rawBuf.set(c, pos);
+      pos += c.byteLength;
+    }
+    rawArchive = rawBuf.buffer;
+    archiveLength = totalRaw;
+  }
+
+  const meta = collectMapsAndMeta(files, sourceName, totalBytes ?? archiveLength);
+  return {
+    assets: { meta, files },
+    rawArchive,
+  };
+}
+
+function ensureDir(fs: EmscriptenFS, dirPath: string): void {
+  if (!dirPath || dirPath === '/') return;
+  if (!fs.analyzePath(dirPath).exists) {
+    fs.mkdirTree(dirPath);
+  }
+}
+
+function safeSymlink(fs: EmscriptenFS, target: string, linkPath: string): void {
+  try {
+    if (!fs.analyzePath(linkPath).exists) {
+      fs.symlink(target, linkPath);
+    }
+  } catch {
+    // Ignore if symlink exists or unsupported
+  }
+}
+
+export class XashClassicEngine implements ClassicEnginePort {
+  private xash: Xash3D | null = null;
+  private canvas: HTMLCanvasElement | null = null;
+  private wasmExports: CapturedWasmExports | null = null;
+  private assets: UnpackedAssets | null = null;
+  private useYaPB = true;
+  private pointerLocked = false;
+  private logListeners = new Set<(line: string) => void>();
+  private statusListeners = new Set<(ev: AssetProgress) => void>();
+  private cleanupListeners: Array<() => void> = [];
+  private currentMap = 'de_dust2';
+
+  onLog(cb: (line: string) => void): () => void {
+    this.logListeners.add(cb);
+    return () => this.logListeners.delete(cb);
+  }
+
+  onStatus(cb: (ev: AssetProgress) => void): () => void {
+    this.statusListeners.add(cb);
+    return () => this.statusListeners.delete(cb);
+  }
+
+  private emitStatus(ev: AssetProgress): void {
+    for (const cb of this.statusListeners) cb(ev);
+  }
+
+  private emitLog(line: string): void {
+    for (const cb of this.logListeners) cb(line);
   }
 
   getLoadedAssetsMeta(): ClassicAssetMeta | null {
-    return null;
+    return this.assets?.meta ?? null;
   }
 
   isRunning(): boolean {
-    return false;
+    return Boolean(this.xash?.running && !this.xash?.exited);
   }
 
   isPointerLocked(): boolean {
-    return false;
+    return this.pointerLocked;
   }
 
-  async probeLocalArchive(_relUrl = 'game-assets/valve.zip'): Promise<boolean> {
-    return false;
+  async probeLocalArchive(
+    relUrl = 'game-assets/valve.zip',
+    engineBaseUrl?: string
+  ): Promise<boolean> {
+    try {
+      const url = resolveUrl(relUrl, engineBaseUrl);
+      const res = await fetch(url, { method: 'HEAD' });
+      const contentType = res.headers.get('content-type') ?? '';
+      return res.ok && !contentType.includes('text/html');
+    } catch {
+      return false;
+    }
   }
 
   async loadAssetsFromCache(): Promise<ClassicAssetMeta | null> {
-    return null;
+    this.emitStatus({ stage: 'probing', message: '检查 IndexedDB 本地资产缓存...' });
+    const rec = await readArchiveFromIndexedDB();
+    if (!rec) return null;
+
+    const { assets } = await extractZipStream(
+      new Uint8Array(rec.archiveBytes),
+      rec.meta.sourceName,
+      rec.archiveBytes.byteLength,
+      false,
+      (ev) => this.emitStatus(ev)
+    );
+    this.assets = assets;
+    this.emitStatus({
+      stage: 'idle',
+      message: `已从本地缓存秒速加载 ${assets.meta.fileCount} 个 CS 1.6 资源文件`,
+      fileCount: assets.meta.fileCount,
+    });
+    return assets.meta;
   }
 
-  async loadAssetsFromUrl(_relUrl = 'game-assets/valve.zip'): Promise<ClassicAssetMeta> {
-    throw new Error('XashClassicEngine not yet wired (waiting for V3-2 PR).');
+  async loadAssetsFromUrl(
+    relUrl = 'game-assets/valve.zip',
+    engineBaseUrl?: string
+  ): Promise<ClassicAssetMeta> {
+    const url = resolveUrl(relUrl, engineBaseUrl);
+    this.emitStatus({ stage: 'downloading', message: `正在加载 ${relUrl}...` });
+
+    const res = await fetch(url);
+    if (!res.ok || (res.headers.get('content-type') ?? '').includes('text/html')) {
+      throw new Error(`未找到本地资产包 (${relUrl})，请运行 fetch-cs16-assets.sh 或手动导入 valve.zip`);
+    }
+
+    const totalBytes = Number(res.headers.get('content-length') ?? 0) || undefined;
+    const streamOrBlob = res.body ?? (await res.blob());
+    const { assets, rawArchive } = await extractZipStream(
+      streamOrBlob,
+      'valve.zip',
+      totalBytes,
+      true,
+      (ev) => this.emitStatus(ev)
+    );
+
+    this.assets = assets;
+    if (rawArchive) {
+      this.emitStatus({ stage: 'caching', message: '写入 IndexedDB 持久化缓存...' });
+      await saveArchiveToIndexedDB(rawArchive, assets.meta);
+    }
+
+    this.emitStatus({
+      stage: 'idle',
+      message: `资产包加载完成（${assets.meta.fileCount} 个文件，${assets.meta.maps.length} 张地图）`,
+      fileCount: assets.meta.fileCount,
+    });
+    return assets.meta;
   }
 
-  async loadAssetsFromFile(_file: File): Promise<ClassicAssetMeta> {
-    throw new Error('XashClassicEngine not yet wired (waiting for V3-2 PR).');
+  async loadAssetsFromFile(file: File): Promise<ClassicAssetMeta> {
+    this.emitStatus({
+      stage: 'extracting',
+      message: `正在读取 ${file.name}...`,
+      totalBytes: file.size,
+    });
+
+    const { assets } = await extractZipStream(
+      file,
+      file.name,
+      file.size,
+      false,
+      (ev) => this.emitStatus(ev)
+    );
+    if (!assets.meta.hasCstrike && !assets.meta.hasValve) {
+      throw new Error('压缩包中未检测到 valve/ 或 cstrike/ 目录，请选择包含 CS 1.6 资源的 valve.zip');
+    }
+
+    this.assets = assets;
+    this.emitStatus({ stage: 'caching', message: '正在缓存到本地 IndexedDB（下次自动秒开）...' });
+    const archiveBytes = await file.arrayBuffer();
+    await saveArchiveToIndexedDB(archiveBytes, assets.meta);
+
+    this.emitStatus({
+      stage: 'idle',
+      message: `导入成功：${assets.meta.fileCount} 个文件，${assets.meta.maps.length} 张地图`,
+      fileCount: assets.meta.fileCount,
+    });
+    return assets.meta;
   }
 
-  async loadAssetsFromDirectoryFiles(_fileList: FileList | File[]): Promise<ClassicAssetMeta> {
-    throw new Error('XashClassicEngine not yet wired (waiting for V3-2 PR).');
+  async loadAssetsFromDirectoryFiles(fileList: FileList | File[]): Promise<ClassicAssetMeta> {
+    const list = Array.from(fileList);
+    const files = new Map<string, Uint8Array>();
+    const zipEntries: Record<string, Uint8Array> = {};
+    let totalBytes = 0;
+
+    for (let i = 0; i < list.length; i++) {
+      const f = list[i];
+      const relSource = (f as File & { webkitRelativePath?: string }).webkitRelativePath || f.name;
+      const norm = normalizeGameAssetPath(relSource);
+      if (!norm) continue;
+
+      const bytes = new Uint8Array(await f.arrayBuffer());
+      files.set(norm, bytes);
+      zipEntries[norm] = bytes;
+      totalBytes += bytes.byteLength;
+
+      if (i % 40 === 0 || i === list.length - 1) {
+        this.emitStatus({
+          stage: 'extracting',
+          message: `正在读取目录文件 (${files.size})...`,
+          loadedBytes: totalBytes,
+          fileCount: files.size,
+        });
+      }
+    }
+
+    if (files.size === 0) {
+      throw new Error('所选目录中未找到 valve/ 或 cstrike/ 下的有效 CS 1.6 资源文件');
+    }
+
+    const meta = collectMapsAndMeta(files, 'local-folder', totalBytes);
+    this.assets = { meta, files };
+
+    this.emitStatus({ stage: 'caching', message: '正在打包并写入 IndexedDB 本地缓存...' });
+    const packed = zipSync(zipEntries, { level: 0 });
+    const archiveCopy = packed.slice().buffer;
+    await saveArchiveToIndexedDB(archiveCopy, { ...meta, byteLength: archiveCopy.byteLength });
+
+    this.emitStatus({
+      stage: 'idle',
+      message: `目录导入成功：${meta.fileCount} 个文件，${meta.maps.length} 张地图`,
+      fileCount: meta.fileCount,
+    });
+    return meta;
   }
 
-  async clearCache(): Promise<void> {}
-
-  async boot(_opts: ClassicBootConfig): Promise<void> {
-    throw new Error('XashClassicEngine boot not yet implemented (waiting for V3-2 PR).');
+  async clearCache(): Promise<void> {
+    this.assets = null;
+    await clearAssetCache();
+    this.emitStatus({ stage: 'idle', message: '已清理本地 IndexedDB 资产缓存' });
   }
 
-  requestPointerLock(): void {}
-  exitPointerLock(): void {}
-  async requestFullscreen(): Promise<void> {}
-  unlockAudio(): void {}
-  exec(_command: string): void {}
+  async boot(opts: ClassicBootConfig): Promise<void> {
+    if (this.xash) {
+      this.destroy();
+    }
+
+    const {
+      canvas,
+      map = 'de_dust2',
+      botQuota = 9,
+      botDifficulty = 1,
+      team = 'CT',
+      playerName = 'Player',
+      useYaPB = true,
+      renderer = 'gles3compat',
+      engineBaseUrl,
+    } = opts;
+
+    this.canvas = canvas;
+    this.useYaPB = useYaPB;
+    this.currentMap = map;
+
+    this.emitStatus({ stage: 'initializing', message: '加载 Xash3D-FWGS & CS 1.6 WASM 引擎...' });
+
+    const urls = {
+      xash: resolveUrl('engine/xash/xash.wasm', engineBaseUrl),
+      filesystem: resolveUrl('engine/xash/filesystem_stdio.wasm', engineBaseUrl),
+      webgl2: resolveUrl('engine/xash/libref_webgl2.wasm', engineBaseUrl),
+      soft: resolveUrl('engine/xash/libref_soft.wasm', engineBaseUrl),
+      menu: resolveUrl('engine/cstrike/cl_dlls/menu_emscripten_wasm32.wasm', engineBaseUrl),
+      client: resolveUrl('engine/cstrike/cl_dlls/client_emscripten_wasm32.wasm', engineBaseUrl),
+      csServer: resolveUrl('engine/cstrike/dlls/cs_emscripten_wasm32.wasm', engineBaseUrl),
+      yapb: resolveUrl('engine/cstrike/dlls/yapb_emscripten_wasm32.wasm', engineBaseUrl),
+      valveExtras: resolveUrl('engine/xash/extras.pk3', engineBaseUrl),
+      cstrikeExtras: resolveUrl('engine/cstrike/extras.pk3', engineBaseUrl),
+    };
+
+    const [valveExtrasBuf, cstrikeExtrasBuf, csServerBuf, yapbBuf] = await Promise.all([
+      this.fetchBinary(urls.valveExtras, 'valve/extras.pk3'),
+      this.fetchBinary(urls.cstrikeExtras, 'cstrike/extras.pk3'),
+      this.fetchBinary(urls.csServer, 'cs_emscripten_wasm32.wasm'),
+      useYaPB ? this.fetchBinary(urls.yapb, 'yapb_emscripten_wasm32.wasm') : Promise.resolve(null),
+    ]);
+
+    const serverLibraryUrl = useYaPB && yapbBuf ? urls.yapb : urls.csServer;
+    const engineArgs = [
+      '-game', 'cstrike',
+      '-dev', '2',
+      '+m_rawinput', '1',
+      '+mlook',
+      '+gl_vsync', '0',
+      '+fps_max', '120',
+      '+name', playerName,
+    ];
+
+    this.wasmExports = null;
+
+    const xash = new Xash3D({
+      canvas,
+      renderer: renderer as Xash3DRenderer,
+      arguments: engineArgs,
+      libraries: {
+        xash: urls.xash,
+        filesystem: urls.filesystem,
+        menu: urls.menu,
+        client: urls.client,
+        server: serverLibraryUrl,
+        render: {
+          gles3compat: urls.webgl2,
+          gl4es: urls.webgl2,
+          soft: urls.soft,
+        },
+      },
+      filesMap: {
+        'xash.wasm': urls.xash,
+        'filesystem_stdio.wasm': urls.filesystem,
+        'libref_webgl2.wasm': urls.webgl2,
+        'libref_gles3compat.wasm': urls.webgl2,
+        'libref_soft.wasm': urls.soft,
+        'cl_dlls/menu_emscripten_wasm32.wasm': urls.menu,
+        'cl_dlls/client_emscripten_wasm32.wasm': urls.client,
+        'dlls/hl_emscripten_wasm32.wasm': serverLibraryUrl,
+        'dlls/cs_emscripten_wasm32.wasm': urls.csServer,
+        'dlls/yapb_emscripten_wasm32.wasm': urls.yapb,
+      },
+      module: {
+        elementPointerLock: true,
+        instantiateWasm: (
+          imports: WebAssembly.Imports,
+          successCallback: (inst: WebAssembly.Instance, mod: WebAssembly.Module) => void
+        ) => {
+          void this.instantiateXashWasm(urls.xash, imports, (inst, mod) => {
+            this.wasmExports = inst.exports as unknown as CapturedWasmExports;
+            successCallback(inst, mod);
+          });
+          return {};
+        },
+        preRun: [
+          (mod: Record<string, unknown>) => {
+            const env = (mod.ENV as Record<string, string> | undefined) ?? {};
+            env.XASH3D_BASEDIR = '/rodir';
+            env.XASH3D_RODIR = '/rodir';
+            env.XASH3D_GAME = 'cstrike';
+            env.XASH3D_GAMELIBDIR = '/rodir/cstrike/dlls';
+            env.XASH3D_GAMELIBPATH = '/rodir/cstrike/dlls/cs_emscripten_wasm32.wasm';
+            env.YAPB_SINGLE_THREADED = '1';
+            mod.ENV = env;
+          },
+        ],
+        print: (line: string) => this.emitLog(line),
+        printErr: (line: string) => this.emitLog(`[err] ${line}`),
+      } as Record<string, unknown>,
+    });
+
+    this.xash = xash;
+    await xash.init();
+
+    const fs = xash.em?.FS as EmscriptenFS | undefined;
+    if (!fs) {
+      throw new Error('Xash3D Emscripten 文件系统未就绪');
+    }
+
+    this.emitStatus({ stage: 'mounting', message: '正在挂载 CS 1.6 虚拟文件系统与 YaPB 人机...' });
+    this.mountVirtualFilesystem(fs, valveExtrasBuf, cstrikeExtrasBuf, csServerBuf, yapbBuf);
+
+    this.installPointerLockAndInputBridge(canvas);
+
+    this.emitStatus({ stage: 'running', message: `启动地图 ${map} 中...` });
+    xash.main();
+
+    void this.runStartupSequence(xash, {
+      map,
+      botQuota,
+      botDifficulty,
+      team,
+    });
+  }
+
+  private async runStartupSequence(
+    xash: Xash3D,
+    cfg: {
+      map: string;
+      botQuota: number;
+      botDifficulty: 0 | 1 | 2 | 3 | 4;
+      team: 'CT' | 'T' | 'AUTO';
+    }
+  ): Promise<void> {
+    try {
+      await Promise.race([
+        xash.waitLog('Xash3D', undefined, 2500).catch(() => ''),
+        new Promise<void>((r) => setTimeout(r, 450)),
+      ]);
+    } catch {
+      // Proceed with fallback
+    }
+    if (!this.isRunning()) return;
+
+    this.exec('m_rawinput 1');
+    this.exec('+mlook');
+    this.exec('hostname "CS 1.6 Arena Classic"');
+    this.exec('mp_autoteambalance 1');
+    this.exec('mp_limitteams 1');
+    this.exec('mp_freezetime 3');
+    this.exec('mp_roundtime 2');
+    this.exec('mp_startmoney 800');
+    this.exec(`map ${cfg.map}`);
+
+    try {
+      await Promise.race([
+        xash.waitLog('entered the game', undefined, 5000).catch(() => ''),
+        new Promise<void>((r) => setTimeout(r, 1400)),
+      ]);
+    } catch {
+      // Proceed with fallback
+    }
+    if (!this.isRunning()) return;
+
+    this.setBotDifficulty(cfg.botDifficulty);
+    this.setBotQuota(cfg.botQuota);
+    if (cfg.team !== 'AUTO') {
+      this.joinTeam(cfg.team);
+    }
+  }
+
+  private async fetchBinary(url: string, label: string): Promise<Uint8Array> {
+    const res = await fetch(url);
+    if (!res.ok) {
+      throw new Error(`无法加载引擎文件 ${label}: HTTP ${res.status}`);
+    }
+    return new Uint8Array(await res.arrayBuffer());
+  }
+
+  private async instantiateXashWasm(
+    url: string,
+    imports: WebAssembly.Imports,
+    onDone: (inst: WebAssembly.Instance, mod: WebAssembly.Module) => void
+  ): Promise<void> {
+    try {
+      const response = await fetch(url);
+      if (typeof WebAssembly.instantiateStreaming === 'function') {
+        const contentType = response.headers.get('content-type') ?? '';
+        if (contentType.includes('application/wasm')) {
+          const result = await WebAssembly.instantiateStreaming(response, imports);
+          onDone(result.instance, result.module);
+          return;
+        }
+      }
+      const bytes = await response.arrayBuffer();
+      const result = await WebAssembly.instantiate(bytes, imports);
+      onDone(result.instance, result.module);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.emitLog(`[wasm] instantiate failed: ${msg}`);
+      this.emitStatus({ stage: 'error', message: `WASM 引擎加载失败: ${msg}` });
+    }
+  }
+
+  private mountVirtualFilesystem(
+    fs: EmscriptenFS,
+    valveExtras: Uint8Array,
+    cstrikeExtras: Uint8Array,
+    csServerWasm: Uint8Array,
+    yapbWasm: Uint8Array | null
+  ): void {
+    ensureDir(fs, '/rodir/valve');
+    ensureDir(fs, '/rodir/cstrike/dlls');
+    ensureDir(fs, '/rodir/cstrike/cl_dlls');
+    ensureDir(fs, '/rodir/cstrike/addons/yapb/dlls');
+    ensureDir(fs, '/rwdir/valve');
+    ensureDir(fs, '/rwdir/cstrike');
+
+    if (this.assets) {
+      for (const [relPath, bytes] of this.assets.files) {
+        const target = `/rodir/${relPath}`;
+        const slashIdx = target.lastIndexOf('/');
+        if (slashIdx > 0) {
+          ensureDir(fs, target.slice(0, slashIdx));
+        }
+        fs.writeFile(target, bytes);
+      }
+    }
+
+    fs.writeFile('/rodir/valve/extras.pk3', valveExtras);
+    fs.writeFile('/rodir/cstrike/extras.pk3', cstrikeExtras);
+
+    fs.writeFile('/rodir/cstrike/dlls/cs_emscripten_wasm32.wasm', csServerWasm);
+    safeSymlink(fs, '/rodir/cstrike/dlls/cs_emscripten_wasm32.wasm', '/rodir/cstrike/dlls/cs.so');
+    safeSymlink(fs, '/rodir/cstrike/dlls/cs_emscripten_wasm32.wasm', '/rodir/cstrike/dlls/cs_i386.so');
+    safeSymlink(fs, '/rodir/cstrike/dlls/cs_emscripten_wasm32.wasm', '/rodir/cstrike/dlls/libcs.so');
+
+    if (yapbWasm) {
+      fs.writeFile('/rodir/cstrike/dlls/yapb_emscripten_wasm32.wasm', yapbWasm);
+      fs.writeFile('/rodir/cstrike/addons/yapb/dlls/yapb_emscripten_wasm32.wasm', yapbWasm);
+    }
+
+    if (!fs.analyzePath('/rodir/cstrike/liblist.gam').exists) {
+      fs.writeFile(
+        '/rodir/cstrike/liblist.gam',
+        [
+          'game "Counter-Strike"',
+          'url_info "www.counter-strike.net"',
+          'version "1.6"',
+          'type "multiplayer_only"',
+          'gamedll_linux "dlls/cs_emscripten_wasm32.wasm"',
+          'cldll "1"',
+          '',
+        ].join('\n')
+      );
+    }
+
+    safeSymlink(fs, '/rodir/valve', '/valve');
+    safeSymlink(fs, '/rodir/cstrike', '/cstrike');
+    try {
+      fs.chdir('/rodir');
+    } catch {
+      // Ignore if chdir not needed
+    }
+  }
+
+  private installPointerLockAndInputBridge(canvas: HTMLCanvasElement): void {
+    const applyRelativeMouseMode = (locked: boolean): void => {
+      this.pointerLocked = locked;
+      const setRel =
+        this.wasmExports?.SDL_SetRelativeMouseMode ??
+        (this.xash?.em?.Module as Record<string, unknown> | undefined)?._SDL_SetRelativeMouseMode;
+      if (typeof setRel === 'function') {
+        try {
+          (setRel as (enabled: number) => number)(locked ? 1 : 0);
+        } catch {
+          // Ignore SDL errors prior to window init
+        }
+      }
+      if (locked && this.isRunning()) {
+        this.exec('+mlook');
+        this.exec('m_rawinput 1');
+      }
+    };
+
+    const onPointerLockChange = (): void => {
+      const doc = document as Document & { webkitPointerLockElement?: Element | null };
+      const lockedEl = document.pointerLockElement ?? doc.webkitPointerLockElement;
+      applyRelativeMouseMode(lockedEl === canvas);
+    };
+
+    const onCanvasClick = (): void => {
+      this.unlockAudio();
+      if (!this.pointerLocked) {
+        this.requestPointerLock();
+      }
+    };
+
+    const onKeyDown = (e: KeyboardEvent): void => {
+      this.unlockAudio();
+      if (
+        this.pointerLocked &&
+        (e.code === 'Tab' || e.code === 'Space' || e.code.startsWith('Arrow'))
+      ) {
+        e.preventDefault();
+      }
+    };
+
+    const onContextMenu = (e: MouseEvent): void => {
+      if (e.target === canvas) e.preventDefault();
+    };
+
+    document.addEventListener('pointerlockchange', onPointerLockChange);
+    document.addEventListener('webkitpointerlockchange', onPointerLockChange);
+    canvas.addEventListener('click', onCanvasClick);
+    window.addEventListener('keydown', onKeyDown);
+    canvas.addEventListener('contextmenu', onContextMenu);
+
+    this.cleanupListeners.push(() => {
+      document.removeEventListener('pointerlockchange', onPointerLockChange);
+      document.removeEventListener('webkitpointerlockchange', onPointerLockChange);
+      canvas.removeEventListener('click', onCanvasClick);
+      window.removeEventListener('keydown', onKeyDown);
+      canvas.removeEventListener('contextmenu', onContextMenu);
+    });
+  }
+
+  requestPointerLock(): void {
+    const c = this.canvas as (HTMLCanvasElement & { webkitRequestPointerLock?: () => void }) | null;
+    if (!c) return;
+    const req = c.requestPointerLock ?? c.webkitRequestPointerLock;
+    if (!req) return;
+    try {
+      const maybePromise = req.call(c) as unknown as Promise<void> | undefined;
+      if (maybePromise && typeof maybePromise.catch === 'function') {
+        maybePromise.catch(() => {});
+      }
+    } catch {
+      // Ignore pointer lock rejection
+    }
+  }
+
+  exitPointerLock(): void {
+    const doc = document as Document & {
+      webkitPointerLockElement?: Element | null;
+      webkitExitPointerLock?: () => void;
+    };
+    if (document.pointerLockElement && document.exitPointerLock) {
+      document.exitPointerLock();
+    } else if (doc.webkitPointerLockElement && doc.webkitExitPointerLock) {
+      doc.webkitExitPointerLock();
+    }
+  }
+
+  async requestFullscreen(): Promise<void> {
+    const target = this.canvas?.parentElement ?? this.canvas;
+    if (!target) return;
+    try {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+      } else if (target.requestFullscreen) {
+        await target.requestFullscreen();
+      }
+    } catch {
+      // Ignore fullscreen denial
+    }
+  }
+
+  unlockAudio(): void {
+    const emMod = this.xash?.em?.Module as Record<string, unknown> | undefined;
+    const alCtx = (emMod?.AL as { currentCtx?: { audioCtx?: AudioContext } } | undefined)?.currentCtx?.audioCtx;
+    if (alCtx && alCtx.state === 'suspended') {
+      void alCtx.resume();
+    }
+    const sdlAudio = (emMod?.SDL2 as { audioContext?: AudioContext } | undefined)?.audioContext;
+    if (sdlAudio && sdlAudio.state === 'suspended') {
+      void sdlAudio.resume();
+    }
+  }
+
+  exec(command: string): void {
+    if (!this.xash || this.xash.exited) return;
+    try {
+      this.xash.Cmd_ExecuteString(command);
+    } catch {
+      // Ignore console errors when shutting down
+    }
+  }
+
   changeMap(mapName: string): void {
     this.currentMap = mapName;
+    this.exec(`changelevel ${mapName}`);
   }
-  setBotQuota(_quota: number): void {}
-  setBotDifficulty(_difficulty: 0 | 1 | 2 | 3 | 4): void {}
-  joinTeam(_team: ClassicTeam): void {}
-  restartRound(_delaySec?: number): void {}
-  kickAllBots(): void {}
+
+  setBotQuota(quota: number): void {
+    const clamped = Math.max(0, Math.min(31, Math.round(quota)));
+    if (this.useYaPB) {
+      this.exec(`yb_quota ${clamped}`);
+    }
+    this.exec(`bot_quota ${clamped}`);
+  }
+
+  setBotDifficulty(difficulty: 0 | 1 | 2 | 3 | 4): void {
+    const ybDiff = Math.max(0, Math.min(4, Math.round(difficulty)));
+    const csDiff = Math.max(0, Math.min(3, Math.round(difficulty)));
+    if (this.useYaPB) {
+      this.exec(`yb_difficulty ${ybDiff}`);
+    }
+    this.exec(`bot_difficulty ${csDiff}`);
+  }
+
+  joinTeam(team: ClassicTeam): void {
+    const code = team === 'T' ? 1 : team === 'CT' ? 2 : team === 'SPEC' ? 6 : 5;
+    this.exec(`jointeam ${code}`);
+  }
+
+  restartRound(delaySec = 1): void {
+    this.exec(`sv_restartround ${Math.max(1, Math.round(delaySec))}`);
+  }
+
+  kickAllBots(): void {
+    if (this.useYaPB) {
+      this.exec('yb kickall');
+      this.exec('yb_quota 0');
+    }
+    this.exec('bot_kick');
+    this.exec('bot_quota 0');
+  }
+
   getCurrentMap(): string {
     return this.currentMap;
   }
-  destroy(): void {}
+
+  destroy(): void {
+    for (const fn of this.cleanupListeners) fn();
+    this.cleanupListeners = [];
+    this.exitPointerLock();
+    if (this.xash) {
+      try {
+        this.xash.quit();
+      } catch {
+        // Ignore quit errors
+      }
+      this.xash = null;
+    }
+    this.wasmExports = null;
+    this.pointerLocked = false;
+  }
 }
