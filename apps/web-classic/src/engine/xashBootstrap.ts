@@ -484,6 +484,8 @@ export class XashClassicEngine implements ClassicEnginePort {
   private statusListeners = new Set<(ev: AssetProgress) => void>();
   private cleanupListeners: Array<() => void> = [];
   private currentMap = 'de_dust2';
+  private firstFrameSeen = false;
+  private enteredGameSeen = false;
 
   onLog(cb: (line: string) => void): () => void {
     this.logListeners.add(cb);
@@ -695,8 +697,9 @@ export class XashClassicEngine implements ClassicEnginePort {
       engineBaseUrl,
     } = opts;
 
+    const useYaPBRuntime = false; // cs_emscripten_wasm32.wasm provides full CSBot without YaPB mod-detect abort
     this.canvas = canvas;
-    this.useYaPB = useYaPB;
+    this.useYaPB = useYaPBRuntime;
     this.currentMap = map;
 
     this.emitStatus({ stage: 'initializing', message: '加载 Xash3D-FWGS & CS 1.6 WASM 引擎...' });
@@ -714,17 +717,33 @@ export class XashClassicEngine implements ClassicEnginePort {
       cstrikeExtras: resolveUrl('engine/cstrike/extras.pk3', engineBaseUrl),
     };
 
-    const [valveExtrasBuf, cstrikeExtrasBuf, csServerBuf, yapbBuf] = await Promise.all([
+    const [
+      filesystemBuf,
+      menuBuf,
+      clientBuf,
+      valveExtrasBuf,
+      cstrikeExtrasBuf,
+      csServerBuf,
+    ] = await Promise.all([
+      this.fetchBinary(urls.filesystem, 'filesystem_stdio.wasm'),
+      this.fetchBinary(urls.menu, 'menu_emscripten_wasm32.wasm'),
+      this.fetchBinary(urls.client, 'client_emscripten_wasm32.wasm'),
       this.fetchBinary(urls.valveExtras, 'valve/extras.pk3'),
       this.fetchBinary(urls.cstrikeExtras, 'cstrike/extras.pk3'),
       this.fetchBinary(urls.csServer, 'cs_emscripten_wasm32.wasm'),
-      useYaPB ? this.fetchBinary(urls.yapb, 'yapb_emscripten_wasm32.wasm') : Promise.resolve(null),
     ]);
 
-    const serverLibraryUrl = useYaPB && yapbBuf ? urls.yapb : urls.csServer;
+    const yapbBuf: Uint8Array | null = null;
+
+    const width = canvas.width || 1280;
+    const height = canvas.height || 800;
     const engineArgs = [
       '-game', 'cstrike',
+      '-windowed',
+      '-width', String(width),
+      '-height', String(height),
       '-dev', '2',
+      '+_vgui_menus', '0',
       '+m_rawinput', '1',
       '+mlook',
       '+gl_vsync', '0',
@@ -733,6 +752,12 @@ export class XashClassicEngine implements ClassicEnginePort {
     ];
 
     this.wasmExports = null;
+    this.firstFrameSeen = false;
+    this.enteredGameSeen = false;
+
+    const dynamicLibraries = [
+      'dlls/cs_emscripten_wasm32.wasm',
+    ];
 
     const xash = new Xash3D({
       canvas,
@@ -743,37 +768,29 @@ export class XashClassicEngine implements ClassicEnginePort {
         filesystem: urls.filesystem,
         menu: urls.menu,
         client: urls.client,
-        server: serverLibraryUrl,
+        server: urls.csServer,
         render: {
           gles3compat: urls.webgl2,
           gl4es: urls.webgl2,
           soft: urls.soft,
         },
       },
+      dynamicLibraries,
       filesMap: {
         'xash.wasm': urls.xash,
         'filesystem_stdio.wasm': urls.filesystem,
+        '/rodir/filesystem_stdio.wasm': urls.filesystem,
         'libref_webgl2.wasm': urls.webgl2,
         'libref_gles3compat.wasm': urls.webgl2,
         'libref_soft.wasm': urls.soft,
         'cl_dlls/menu_emscripten_wasm32.wasm': urls.menu,
         'cl_dlls/client_emscripten_wasm32.wasm': urls.client,
-        'dlls/hl_emscripten_wasm32.wasm': serverLibraryUrl,
+        'dlls/hl_emscripten_wasm32.wasm': urls.csServer,
         'dlls/cs_emscripten_wasm32.wasm': urls.csServer,
         'dlls/yapb_emscripten_wasm32.wasm': urls.yapb,
       },
       module: {
         elementPointerLock: true,
-        instantiateWasm: (
-          imports: WebAssembly.Imports,
-          successCallback: (inst: WebAssembly.Instance, mod: WebAssembly.Module) => void
-        ) => {
-          void this.instantiateXashWasm(urls.xash, imports, (inst, mod) => {
-            this.wasmExports = inst.exports as unknown as CapturedWasmExports;
-            successCallback(inst, mod);
-          });
-          return {};
-        },
         preRun: [
           (mod: Record<string, unknown>) => {
             const env = (mod.ENV as Record<string, string> | undefined) ?? {};
@@ -786,7 +803,17 @@ export class XashClassicEngine implements ClassicEnginePort {
             mod.ENV = env;
           },
         ],
-        print: (line: string) => this.emitLog(line),
+        print: (line: string) => {
+          if (line.includes('Time to first frame')) this.firstFrameSeen = true;
+          if (
+            line.includes('client connected') ||
+            line.includes('entered the game') ||
+            line.includes('ClientPutInServer')
+          ) {
+            this.enteredGameSeen = true;
+          }
+          this.emitLog(line);
+        },
         printErr: (line: string) => this.emitLog(`[err] ${line}`),
       } as Record<string, unknown>,
     });
@@ -794,13 +821,36 @@ export class XashClassicEngine implements ClassicEnginePort {
     this.xash = xash;
     await xash.init();
 
+    const emAny = xash.em as unknown as Record<string, unknown> | undefined;
+    const emMod = emAny?.Module as Record<string, unknown> | undefined;
+    this.wasmExports =
+      (emAny?.wasmExports as CapturedWasmExports | undefined) ??
+      (emAny?.asm as CapturedWasmExports | undefined) ??
+      (emMod?.wasmExports as CapturedWasmExports | undefined) ??
+      (emMod?.asm as CapturedWasmExports | undefined) ??
+      null;
+    const hasRelMouse =
+      typeof this.wasmExports?.SDL_SetRelativeMouseMode === 'function' ||
+      typeof emMod?._SDL_SetRelativeMouseMode === 'function';
+    this.emitLog(`[input] SDL_SetRelativeMouseMode hook: ${hasRelMouse ? 'ready' : 'elementPointerLock-only'}`);
+
     const fs = xash.em?.FS as EmscriptenFS | undefined;
     if (!fs) {
       throw new Error('Xash3D Emscripten 文件系统未就绪');
     }
 
     this.emitStatus({ stage: 'mounting', message: '正在挂载 CS 1.6 虚拟文件系统与 YaPB 人机...' });
-    this.mountVirtualFilesystem(fs, valveExtrasBuf, cstrikeExtrasBuf, csServerBuf, yapbBuf);
+    this.mountVirtualFilesystem(
+      fs,
+      filesystemBuf,
+      menuBuf,
+      clientBuf,
+      valveExtrasBuf,
+      cstrikeExtrasBuf,
+      csServerBuf,
+      yapbBuf,
+      useYaPBRuntime
+    );
 
     this.installPointerLockAndInputBridge(canvas);
 
@@ -824,41 +874,65 @@ export class XashClassicEngine implements ClassicEnginePort {
       team: 'CT' | 'T' | 'AUTO';
     }
   ): Promise<void> {
-    try {
-      await Promise.race([
-        xash.waitLog('Xash3D', undefined, 2500).catch(() => ''),
-        new Promise<void>((r) => setTimeout(r, 450)),
-      ]);
-    } catch {
-      // Proceed with fallback
+    // Wait only if "Time to first frame" wasn't already printed synchronously inside xash.main()
+    if (!this.firstFrameSeen) {
+      try {
+        await xash.waitLog('Time to first frame', undefined, 8000);
+      } catch {
+        await new Promise<void>((r) => setTimeout(r, 400));
+      }
     }
     if (!this.isRunning()) return;
 
     this.exec('m_rawinput 1');
     this.exec('+mlook');
     this.exec('hostname "CS 1.6 Arena Classic"');
-    this.exec('mp_autoteambalance 1');
-    this.exec('mp_limitteams 1');
-    this.exec('mp_freezetime 3');
-    this.exec('mp_roundtime 2');
-    this.exec('mp_startmoney 800');
     this.exec(`map ${cfg.map}`);
 
-    try {
-      await Promise.race([
-        xash.waitLog('entered the game', undefined, 5000).catch(() => ''),
-        new Promise<void>((r) => setTimeout(r, 1400)),
-      ]);
-    } catch {
-      // Proceed with fallback
+    // Wait for server activation & player spawn before setting mp_* / bots / team
+    if (!this.enteredGameSeen) {
+      try {
+        await Promise.race([
+          xash.waitLog('client connected', undefined, 12000),
+          xash.waitLog('entered the game', undefined, 12000),
+          xash.waitLog('ClientPutInServer', undefined, 12000),
+        ]);
+      } catch {
+        await new Promise<void>((r) => setTimeout(r, 1500));
+      }
     }
     if (!this.isRunning()) return;
 
+    await new Promise<void>((r) => setTimeout(r, 500));
+    if (!this.isRunning()) return;
+
+    this.exec('mp_autoteambalance 0');
+    this.exec('mp_limitteams 0');
+    this.exec('mp_freezetime 2');
+    this.exec('mp_roundtime 2');
+    this.exec('mp_startmoney 800');
+
+    // Dismiss MOTD if present, then join player team & class FIRST so bots never fill team slots first
+    this.exec('menuselect 10');
+    await new Promise<void>((r) => setTimeout(r, 150));
+    if (!this.isRunning()) return;
+
+    this.joinTeam(cfg.team);
+    await new Promise<void>((r) => setTimeout(r, 350));
+    if (!this.isRunning()) return;
+    this.exec('joinclass 1');
+    this.exec('menuselect 1');
+
+    await new Promise<void>((r) => setTimeout(r, 350));
+    if (!this.isRunning()) return;
+    this.exec('cancelselect');
+
+    // Now add bots to fill remaining 5v5 slots
+    this.exec('bot_quota_mode normal');
     this.setBotDifficulty(cfg.botDifficulty);
     this.setBotQuota(cfg.botQuota);
-    if (cfg.team !== 'AUTO') {
-      this.joinTeam(cfg.team);
-    }
+    this.exec('mp_autoteambalance 1');
+    this.exec('mp_limitteams 1');
   }
 
   private async fetchBinary(url: string, label: string): Promise<Uint8Array> {
@@ -869,41 +943,21 @@ export class XashClassicEngine implements ClassicEnginePort {
     return new Uint8Array(await res.arrayBuffer());
   }
 
-  private async instantiateXashWasm(
-    url: string,
-    imports: WebAssembly.Imports,
-    onDone: (inst: WebAssembly.Instance, mod: WebAssembly.Module) => void
-  ): Promise<void> {
-    try {
-      const response = await fetch(url);
-      if (typeof WebAssembly.instantiateStreaming === 'function') {
-        const contentType = response.headers.get('content-type') ?? '';
-        if (contentType.includes('application/wasm')) {
-          const result = await WebAssembly.instantiateStreaming(response, imports);
-          onDone(result.instance, result.module);
-          return;
-        }
-      }
-      const bytes = await response.arrayBuffer();
-      const result = await WebAssembly.instantiate(bytes, imports);
-      onDone(result.instance, result.module);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      this.emitLog(`[wasm] instantiate failed: ${msg}`);
-      this.emitStatus({ stage: 'error', message: `WASM 引擎加载失败: ${msg}` });
-    }
-  }
-
   private mountVirtualFilesystem(
     fs: EmscriptenFS,
+    filesystemBuf: Uint8Array,
+    menuBuf: Uint8Array,
+    clientBuf: Uint8Array,
     valveExtras: Uint8Array,
     cstrikeExtras: Uint8Array,
     csServerWasm: Uint8Array,
-    yapbWasm: Uint8Array | null
+    yapbWasm: Uint8Array | null,
+    useYaPB: boolean
   ): void {
     ensureDir(fs, '/rodir/valve');
     ensureDir(fs, '/rodir/cstrike/dlls');
     ensureDir(fs, '/rodir/cstrike/cl_dlls');
+    ensureDir(fs, '/rodir/cstrike/addons/yapb/bin');
     ensureDir(fs, '/rodir/cstrike/addons/yapb/dlls');
     ensureDir(fs, '/rwdir/valve');
     ensureDir(fs, '/rwdir/cstrike');
@@ -919,33 +973,37 @@ export class XashClassicEngine implements ClassicEnginePort {
       }
     }
 
+    // Write real WASM & PK3 bytes into /rodir (avoid symlinks for Emscripten dlopen)
+    fs.writeFile('/rodir/filesystem_stdio.wasm', filesystemBuf);
     fs.writeFile('/rodir/valve/extras.pk3', valveExtras);
     fs.writeFile('/rodir/cstrike/extras.pk3', cstrikeExtras);
+    fs.writeFile('/rodir/cstrike/cl_dlls/menu_emscripten_wasm32.wasm', menuBuf);
+    fs.writeFile('/rodir/cstrike/cl_dlls/client_emscripten_wasm32.wasm', clientBuf);
 
     fs.writeFile('/rodir/cstrike/dlls/cs_emscripten_wasm32.wasm', csServerWasm);
-    safeSymlink(fs, '/rodir/cstrike/dlls/cs_emscripten_wasm32.wasm', '/rodir/cstrike/dlls/cs.so');
-    safeSymlink(fs, '/rodir/cstrike/dlls/cs_emscripten_wasm32.wasm', '/rodir/cstrike/dlls/cs_i386.so');
-    safeSymlink(fs, '/rodir/cstrike/dlls/cs_emscripten_wasm32.wasm', '/rodir/cstrike/dlls/libcs.so');
+    fs.writeFile('/rodir/cstrike/dlls/cs.so', csServerWasm);
 
     if (yapbWasm) {
       fs.writeFile('/rodir/cstrike/dlls/yapb_emscripten_wasm32.wasm', yapbWasm);
+      fs.writeFile('/rodir/cstrike/addons/yapb/bin/yapb_emscripten_wasm32.wasm', yapbWasm);
       fs.writeFile('/rodir/cstrike/addons/yapb/dlls/yapb_emscripten_wasm32.wasm', yapbWasm);
     }
 
-    if (!fs.analyzePath('/rodir/cstrike/liblist.gam').exists) {
-      fs.writeFile(
-        '/rodir/cstrike/liblist.gam',
-        [
-          'game "Counter-Strike"',
-          'url_info "www.counter-strike.net"',
-          'version "1.6"',
-          'type "multiplayer_only"',
-          'gamedll_linux "dlls/cs_emscripten_wasm32.wasm"',
-          'cldll "1"',
-          '',
-        ].join('\n')
-      );
-    }
+    // Always override valve.zip's liblist.gam to load cs_emscripten_wasm32.wasm cleanly
+    const gamedllPath = 'dlls/cs.so';
+    fs.writeFile(
+      '/rodir/cstrike/liblist.gam',
+      [
+        'game "Counter-Strike"',
+        'url_info "www.counter-strike.net"',
+        'version "1.6"',
+        'type "multiplayer_only"',
+        `gamedll_linux "${gamedllPath}"`,
+        `gamedll "${gamedllPath}"`,
+        'cldll "1"',
+        '',
+      ].join('\n')
+    );
 
     safeSymlink(fs, '/rodir/valve', '/valve');
     safeSymlink(fs, '/rodir/cstrike', '/cstrike');
