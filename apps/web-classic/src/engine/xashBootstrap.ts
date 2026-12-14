@@ -698,6 +698,9 @@ export class XashClassicEngine implements ClassicEnginePort {
     } = opts;
 
     const useYaPBRuntime = false; // cs_emscripten_wasm32.wasm provides full CSBot without YaPB mod-detect abort
+    if (canvas.id !== 'canvas') {
+      canvas.id = 'canvas';
+    }
     this.canvas = canvas;
     this.useYaPB = useYaPBRuntime;
     this.currentMap = map;
@@ -928,6 +931,9 @@ export class XashClassicEngine implements ClassicEnginePort {
     this.exec('mp_freezetime 2');
     this.exec('mp_roundtime 2');
     this.exec('mp_startmoney 800');
+    this.exec('m_rawinput 1');
+    this.exec('m_ignore 0');
+    this.exec('+mlook');
 
     // Select team & class directly via menuselect so player spawns armed with HUD
     const teamMenuCode = cfg.team === 'T' ? 1 : cfg.team === 'CT' ? 2 : 5;
@@ -1043,8 +1049,10 @@ export class XashClassicEngine implements ClassicEnginePort {
         }
       }
       if (locked && this.isRunning()) {
+        canvas.focus({ preventScroll: true });
         this.exec('+mlook');
         this.exec('m_rawinput 1');
+        this.exec('m_ignore 0');
       }
     };
 
@@ -1056,6 +1064,7 @@ export class XashClassicEngine implements ClassicEnginePort {
 
     const onCanvasClick = (): void => {
       this.unlockAudio();
+      canvas.focus({ preventScroll: true });
       if (!this.pointerLocked) {
         this.requestPointerLock();
       }
@@ -1093,6 +1102,9 @@ export class XashClassicEngine implements ClassicEnginePort {
   requestPointerLock(): void {
     const c = this.canvas as (HTMLCanvasElement & { webkitRequestPointerLock?: () => void }) | null;
     if (!c) return;
+    c.focus({ preventScroll: true });
+    const doc = document as Document & { webkitPointerLockElement?: Element | null };
+    if ((document.pointerLockElement ?? doc.webkitPointerLockElement) === c) return;
     const req = c.requestPointerLock ?? c.webkitRequestPointerLock;
     if (!req) return;
     try {

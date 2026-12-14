@@ -344,7 +344,7 @@ export function mountClassicApp(root: HTMLElement, engine: ClassicEnginePort): (
         <button class="vgui-btn sm topbar-toggle-pill" id="topbar-toggle-pill">控制条 [F8]</button>
 
         <div class="canvas-wrap">
-          <canvas id="xash-canvas" width="1280" height="800"></canvas>
+          <canvas id="canvas" class="xash-canvas" width="1280" height="800" tabindex="0"></canvas>
         </div>
       </section>
 
@@ -390,7 +390,7 @@ export function mountClassicApp(root: HTMLElement, engine: ClassicEnginePort): (
   // Query cached DOM nodes
   const launcherEl = root.querySelector('#classic-launcher') as HTMLElement;
   const gameStageEl = root.querySelector('#game-stage') as HTMLElement;
-  const canvasEl = root.querySelector('#xash-canvas') as HTMLCanvasElement;
+  const canvasEl = root.querySelector('#canvas') as HTMLCanvasElement;
   const startBtn = root.querySelector('#start-btn') as HTMLButtonElement;
   const headerDot = root.querySelector('#header-status-dot') as HTMLElement;
   const headerText = root.querySelector('#header-status-text') as HTMLElement;
@@ -885,13 +885,7 @@ export function mountClassicApp(root: HTMLElement, engine: ClassicEnginePort): (
     renderViewState();
   });
 
-  // In-game controls
-  canvasEl.addEventListener('click', () => {
-    if (!state.isRunning) return;
-    engine.unlockAudio();
-    engine.requestPointerLock();
-  });
-
+  // In-game controls (canvas click pointer lock is handled by xashBootstrap's single bridge)
   root.querySelector('#btn-lock-mouse')?.addEventListener('click', () => {
     engine.unlockAudio();
     engine.requestPointerLock();
