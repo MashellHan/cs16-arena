@@ -1,9 +1,25 @@
 node_modules/
 dist/
 apps/web/dist/
+apps/web-classic/dist/
 packages/shared/dist/
 apps/macos/.build/
 apps/macos/Resources/web/
 *.tsbuildinfo
 .DS_Store
 *.log
+
+# Strict exclusion of proprietary/downloaded Valve & CS 1.6 game assets
+apps/web-classic/public/game-assets/
+apps/web-classic/public/valve.zip
+apps/web-classic/public/cstrike/
+apps/web-classic/public/valve/
+!apps/web-classic/public/engine/
+*.bsp
+*.wad
+*.mdl
+*.pak
+*.vpk
+*.gcf
+tools/depotdownloader/
+.tmp-cs16-assets/

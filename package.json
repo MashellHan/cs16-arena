@@ -2,13 +2,16 @@
   "name": "cs16-arena",
   "version": "1.0.0",
   "private": true,
-  "description": "CS 1.6 Arena — 3D Tactical FPS with 5v5 Bots (Web + macOS Native App)",
+  "description": "CS 1.6 Arena — 3D Tactical FPS with 5v5 Bots (Web + Classic GoldSrc WASM + macOS Native App)",
   "scripts": {
     "dev": "pnpm --filter @cs16/web dev",
+    "dev:classic": "pnpm --filter @cs16/web-classic dev",
     "build": "pnpm --filter @cs16/shared build && pnpm --filter @cs16/web build",
-    "typecheck": "pnpm --filter @cs16/shared typecheck && pnpm --filter @cs16/web typecheck",
+    "build:classic": "pnpm --filter @cs16/web-classic build",
+    "typecheck": "pnpm --filter @cs16/shared typecheck && pnpm --filter @cs16/web typecheck && pnpm --filter @cs16/web-classic typecheck",
     "test": "pnpm --filter @cs16/web test",
     "preview": "pnpm --filter @cs16/web preview",
+    "preview:classic": "pnpm --filter @cs16/web-classic preview",
     "build:mac": "bash scripts/build-mac.sh"
   },
   "devDependencies": {

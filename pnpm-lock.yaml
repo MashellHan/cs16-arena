@@ -31,6 +31,19 @@ importers:
         specifier: ^3.0.9
         version: 3.2.7
 
+  apps/web-classic:
+    dependencies:
+      fflate:
+        specifier: ^0.8.2
+        version: 0.8.3
+      xash3d-fwgs:
+        specifier: 1.2.2
+        version: 1.2.2
+    devDependencies:
+      vite:
+        specifier: ^6.2.0
+        version: 6.4.6
+
   packages/shared: {}
 
 packages:
@@ -618,6 +631,10 @@ packages:
     engines: {node: '>=8'}
     hasBin: true
 
+  xash3d-fwgs@1.2.2:
+    resolution: {integrity: sha512-N2w5uSs3OXDGuvgryuKO42LbCQUOveYXDUr9NqmbRnjxpEjVKzhHC+4sTJe6zUTPtiIZSCfd+rHpEa92Da4Vwg==, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/xash3d-fwgs/-/xash3d-fwgs-1.2.2.tgz}
+    deprecated: This package is deprecated and will be removed.
+
 snapshots:
 
   '@esbuild/aix-ppc64@0.25.12':
@@ -1078,3 +1095,5 @@ snapshots:
     dependencies:
       siginfo: 2.0.0
       stackback: 0.0.2
+
+  xash3d-fwgs@1.2.2: {}
