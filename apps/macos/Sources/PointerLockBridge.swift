@@ -33,12 +33,21 @@ enum PointerLockBridgeScript {
         });
       } catch (_) {}
 
+      function getTargetCanvas() {
+        return (
+          document.getElementById('canvas') ||
+          document.getElementById('game-canvas') ||
+          document.body ||
+          document.documentElement
+        );
+      }
+
       function dispatchPointerLockChange() {
         document.dispatchEvent(new Event('pointerlockchange'));
       }
 
       window.__cs16SetNativePointerLock = (locked) => {
-        const target = document.getElementById('game-canvas') || document.body || document.documentElement;
+        const target = getTargetCanvas();
         const nextEl = locked ? target : null;
         if (nativeLockedElement !== nextEl) {
           nativeLockedElement = nextEl;
@@ -47,7 +56,11 @@ enum PointerLockBridgeScript {
       };
 
       window.__cs16InjectMouseDelta = (dx, dy) => {
-        const el = getEffectivePointerLockElement() || document.getElementById('game-canvas') || window;
+        const el =
+          getEffectivePointerLockElement() ||
+          document.getElementById('canvas') ||
+          document.getElementById('game-canvas') ||
+          window;
         try {
           const ev = new MouseEvent('mousemove', {
             bubbles: true,

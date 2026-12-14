@@ -26,7 +26,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
         guard let webDistURL = resolveWebDistURL() else {
             showFatalAlert(
                 title: "Missing Web Assets",
-                message: "Could not locate apps/web/dist inside CS 1.6 Arena.app or repository."
+                message: "Could not locate apps/web-classic/dist inside CS 1.6 Arena.app or repository."
             )
             NSApp.terminate(nil)
             return
@@ -64,7 +64,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
             backing: .buffered,
             defer: false
         )
-        window.title = "CS 1.6 Arena"
+        window.title = "CS 1.6 Classic Arena"
         window.minSize = NSSize(width: 960, height: 600)
         window.collectionBehavior = [.fullScreenPrimary]
         window.backgroundColor = NSColor(red: 0.06, green: 0.08, blue: 0.10, alpha: 1.0)
@@ -143,10 +143,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
 
     func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) {
         let alert = NSAlert()
-        alert.messageText = "CS 1.6 Arena"
+        alert.messageText = "CS 1.6 Classic Arena"
         alert.informativeText = message
         alert.runModal()
         completionHandler()
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        runOpenPanelWith parameters: WKOpenPanelParameters,
+        initiatedByFrame frame: WKFrameInfo,
+        completionHandler: @escaping ([URL]?) -> Void
+    ) {
+        releaseNativePointerLock()
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = parameters.allowsDirectories
+        panel.allowsMultipleSelection = parameters.allowsMultipleSelection
+        panel.resolvesAliases = true
+        panel.beginSheetModal(for: window) { response in
+            completionHandler(response == .OK ? panel.urls : nil)
+        }
     }
 
     // MARK: - WKNavigationDelegate
@@ -275,11 +292,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
                 return bundled
             }
         }
-        // Fallback when running binary directly from repo during development
+        // Fallback when running binary directly from repo during development (prefer Classic V3, then V2)
         let cwd = URL(fileURLWithPath: fm.currentDirectoryPath)
-        let devDist = cwd.appendingPathComponent("apps/web/dist", isDirectory: true)
-        if fm.fileExists(atPath: devDist.appendingPathComponent("index.html").path) {
-            return devDist
+        let classicDist = cwd.appendingPathComponent("apps/web-classic/dist", isDirectory: true)
+        if fm.fileExists(atPath: classicDist.appendingPathComponent("index.html").path) {
+            return classicDist
+        }
+        let legacyDist = cwd.appendingPathComponent("apps/web/dist", isDirectory: true)
+        if fm.fileExists(atPath: legacyDist.appendingPathComponent("index.html").path) {
+            return legacyDist
         }
         return nil
     }
