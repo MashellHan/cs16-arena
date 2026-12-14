@@ -742,7 +742,9 @@ export class XashClassicEngine implements ClassicEnginePort {
       '-windowed',
       '-width', String(width),
       '-height', String(height),
-      '-dev', '2',
+      '+deathmatch', '1',
+      '+maxplayers', '16',
+      '+sv_lan', '1',
       '+_vgui_menus', '0',
       '+m_rawinput', '1',
       '+mlook',
@@ -884,12 +886,15 @@ export class XashClassicEngine implements ClassicEnginePort {
     }
     if (!this.isRunning()) return;
 
+    this.exec('deathmatch 1');
+    this.exec('maxplayers 16');
+    this.exec('sv_lan 1');
     this.exec('m_rawinput 1');
     this.exec('+mlook');
     this.exec('hostname "CS 1.6 Arena Classic"');
     this.exec(`map ${cfg.map}`);
 
-    // Wait for server activation & player spawn before setting mp_* / bots / team
+    // Wait for server activation & player spawn before setting mp_* / team / bots
     if (!this.enteredGameSeen) {
       try {
         await Promise.race([
@@ -912,25 +917,23 @@ export class XashClassicEngine implements ClassicEnginePort {
     this.exec('mp_roundtime 2');
     this.exec('mp_startmoney 800');
 
-    // Dismiss MOTD if present, then join player team & class FIRST so bots never fill team slots first
-    this.exec('menuselect 10');
-    await new Promise<void>((r) => setTimeout(r, 150));
+    // Select team & class directly via menuselect so player spawns armed with HUD
+    const teamMenuCode = cfg.team === 'T' ? 1 : cfg.team === 'CT' ? 2 : 5;
+    this.exec(`menuselect ${teamMenuCode}`);
+    await new Promise<void>((r) => setTimeout(r, 450));
     if (!this.isRunning()) return;
-
-    this.joinTeam(cfg.team);
-    await new Promise<void>((r) => setTimeout(r, 350));
-    if (!this.isRunning()) return;
-    this.exec('joinclass 1');
     this.exec('menuselect 1');
 
-    await new Promise<void>((r) => setTimeout(r, 350));
+    // Wait for player spawn settle, then add bots and restore balance
+    await new Promise<void>((r) => setTimeout(r, 500));
     if (!this.isRunning()) return;
-    this.exec('cancelselect');
 
-    // Now add bots to fill remaining 5v5 slots
+    this.exec('bot_join_after_player 1');
     this.exec('bot_quota_mode normal');
     this.setBotDifficulty(cfg.botDifficulty);
-    this.setBotQuota(cfg.botQuota);
+    if (cfg.botQuota > 0) {
+      this.setBotQuota(cfg.botQuota);
+    }
     this.exec('mp_autoteambalance 1');
     this.exec('mp_limitteams 1');
   }
@@ -1139,6 +1142,9 @@ export class XashClassicEngine implements ClassicEnginePort {
 
   changeMap(mapName: string): void {
     this.currentMap = mapName;
+    this.exec('deathmatch 1');
+    this.exec('maxplayers 16');
+    this.exec('sv_lan 1');
     this.exec(`changelevel ${mapName}`);
   }
 
