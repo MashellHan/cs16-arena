@@ -5,7 +5,7 @@ export class SynthAudioEngine implements AudioPort {
   private masterGain: GainNode | null = null;
   private whiteNoiseBuffer: AudioBuffer | null = null;
   private brownNoiseBuffer: AudioBuffer | null = null;
-  private volume = 0.65;
+  private volume = 0.68;
   private lastRadioAt = 0;
 
   async unlock(): Promise<void> {
@@ -67,98 +67,111 @@ export class SynthAudioEngine implements AudioPort {
 
     switch (type) {
       case 'shoot_usp':
-        this.playNoiseBurst(now, 0.09, 1400, 'bandpass', 1.2, 0.55, out);
-        this.playTone(now, 'triangle', 240, 62, 0.08, 0.45, out);
+        this.playNoiseBurst(now, 0.095, 1600, 'bandpass', 1.1, 0.58, out);
+        this.playTone(now, 'triangle', 260, 62, 0.08, 0.45, out);
+        this.playTone(now + 0.012, 'square', 1100, 520, 0.025, 0.12, out);
         break;
 
       case 'shoot_usp_silenced':
-        this.playNoiseBurst(now, 0.065, 2200, 'bandpass', 2.4, 0.28, out);
-        this.playTone(now, 'sine', 360, 110, 0.05, 0.2, out);
+        // Iconic CS 1.6 USP-S crisp muffled thwip
+        this.playNoiseBurst(now, 0.058, 2400, 'bandpass', 2.4, 0.28, out);
+        this.playTone(now, 'sine', 380, 125, 0.045, 0.22, out);
+        this.playTone(now + 0.008, 'triangle', 980, 440, 0.02, 0.08, out);
         break;
 
       case 'shoot_glock':
-        this.playNoiseBurst(now, 0.08, 1750, 'bandpass', 1.4, 0.46, out);
-        this.playTone(now, 'sawtooth', 290, 75, 0.07, 0.3, out);
+        this.playNoiseBurst(now, 0.085, 1850, 'bandpass', 1.3, 0.5, out);
+        this.playTone(now, 'sawtooth', 310, 76, 0.075, 0.32, out);
+        this.playTone(now + 0.01, 'square', 1240, 620, 0.02, 0.09, out);
         break;
 
       case 'shoot_deagle':
-        this.playNoiseBurst(now, 0.22, 1150, 'lowpass', 0.8, 0.9, out);
-        this.playTone(now, 'sawtooth', 195, 38, 0.17, 0.72, out);
-        this.playTone(now, 'sine', 95, 32, 0.2, 0.65, out);
+        // Heavy .50 AE hand-cannon punch + desert canyon echo
+        this.playNoiseBurst(now, 0.24, 1200, 'lowpass', 0.85, 0.92, out);
+        this.playTone(now, 'sawtooth', 210, 38, 0.18, 0.75, out);
+        this.playTone(now, 'sine', 105, 30, 0.22, 0.72, out);
+        this.playNoiseBurst(now + 0.09, 0.18, 720, 'bandpass', 0.7, 0.16, out);
         break;
 
       case 'shoot_mp5':
-        this.playNoiseBurst(now, 0.07, 1650, 'bandpass', 1.3, 0.48, out);
-        this.playTone(now, 'triangle', 210, 78, 0.06, 0.35, out);
+        this.playNoiseBurst(now, 0.072, 1750, 'bandpass', 1.3, 0.5, out);
+        this.playTone(now, 'triangle', 220, 82, 0.06, 0.36, out);
+        this.playTone(now + 0.008, 'square', 980, 480, 0.018, 0.08, out);
         break;
 
       case 'shoot_ak47':
-        this.playNoiseBurst(now, 0.16, 1250, 'lowpass', 0.9, 0.85, out);
-        this.playTone(now, 'sawtooth', 168, 44, 0.13, 0.65, out);
-        this.playNoiseBurst(now + 0.01, 0.12, 2600, 'bandpass', 1.0, 0.35, out);
+        // Heavy 7.62x39 bark + bolt clack + desert canyon tail
+        this.playNoiseBurst(now, 0.17, 1320, 'lowpass', 0.9, 0.88, out);
+        this.playTone(now, 'sawtooth', 175, 42, 0.14, 0.68, out);
+        this.playNoiseBurst(now + 0.01, 0.12, 2750, 'bandpass', 1.0, 0.38, out);
+        this.playTone(now + 0.015, 'square', 1120, 460, 0.024, 0.12, out);
+        this.playNoiseBurst(now + 0.085, 0.16, 680, 'lowpass', 0.7, 0.14, out);
         break;
 
       case 'shoot_m4a1':
-        this.playNoiseBurst(now, 0.13, 1850, 'bandpass', 1.0, 0.72, out);
-        this.playTone(now, 'sawtooth', 225, 58, 0.1, 0.48, out);
+        this.playNoiseBurst(now, 0.14, 1950, 'bandpass', 1.0, 0.75, out);
+        this.playTone(now, 'sawtooth', 235, 58, 0.105, 0.5, out);
+        this.playTone(now + 0.012, 'square', 1280, 580, 0.02, 0.1, out);
+        this.playNoiseBurst(now + 0.08, 0.14, 780, 'lowpass', 0.8, 0.12, out);
         break;
 
       case 'shoot_m4a1_silenced':
-        this.playNoiseBurst(now, 0.075, 2100, 'bandpass', 2.2, 0.26, out);
-        this.playTone(now, 'sine', 280, 95, 0.055, 0.22, out);
+        // Classic CS 1.6 M4A1-S punchy muffled snap
+        this.playNoiseBurst(now, 0.075, 2150, 'bandpass', 2.2, 0.28, out);
+        this.playTone(now, 'sine', 295, 95, 0.055, 0.24, out);
+        this.playTone(now + 0.01, 'triangle', 840, 380, 0.022, 0.08, out);
         break;
 
       case 'shoot_awp':
-        this.playNoiseBurst(now, 0.38, 920, 'lowpass', 0.7, 1.0, out);
-        this.playTone(now, 'sawtooth', 145, 28, 0.28, 0.85, out);
-        this.playNoiseBurst(now + 0.04, 0.32, 420, 'lowpass', 0.6, 0.55, out);
-        // Bolt-action cycle click-clack
-        this.playTone(now + 0.42, 'square', 920, 420, 0.035, 0.12, out);
-        this.playTone(now + 0.54, 'square', 1180, 560, 0.04, 0.12, out);
+        // Thunderous .338 magnum blast + reverb tail + crisp bolt-action cycle
+        this.playNoiseBurst(now, 0.42, 960, 'lowpass', 0.7, 1.0, out);
+        this.playTone(now, 'sawtooth', 150, 26, 0.3, 0.88, out);
+        this.playTone(now, 'sine', 88, 24, 0.34, 0.82, out);
+        this.playNoiseBurst(now + 0.09, 0.36, 480, 'lowpass', 0.6, 0.35, out);
+        // Bolt-action cycle
+        this.playTone(now + 0.44, 'square', 940, 440, 0.035, 0.14, out);
+        this.playNoiseBurst(now + 0.45, 0.045, 2400, 'bandpass', 1.8, 0.12, out);
+        this.playTone(now + 0.57, 'square', 1220, 580, 0.04, 0.14, out);
         break;
 
       case 'knife_slash':
-        this.playNoiseBurst(now, 0.11, 2400, 'highpass', 1.5, 0.32, out);
-        this.playTone(now, 'sine', 540, 180, 0.09, 0.12, out);
+        this.playNoiseBurst(now, 0.11, 2500, 'highpass', 1.5, 0.34, out);
+        this.playTone(now, 'sine', 560, 180, 0.09, 0.12, out);
         break;
 
       case 'reload':
-        this.playTone(now, 'square', 680, 320, 0.04, 0.16, out);
-        this.playNoiseBurst(now + 0.02, 0.05, 1900, 'bandpass', 2.0, 0.18, out);
-        this.playTone(now + 0.46, 'square', 840, 460, 0.045, 0.18, out);
-        this.playNoiseBurst(now + 0.48, 0.06, 2200, 'bandpass', 1.8, 0.2, out);
+        this.playTone(now, 'square', 720, 340, 0.04, 0.18, out);
+        this.playNoiseBurst(now + 0.02, 0.05, 2000, 'bandpass', 2.0, 0.2, out);
+        this.playTone(now + 0.48, 'square', 880, 480, 0.048, 0.2, out);
+        this.playNoiseBurst(now + 0.5, 0.06, 2300, 'bandpass', 1.8, 0.22, out);
         break;
 
       case 'dryfire':
-        this.playTone(now, 'square', 1450, 900, 0.022, 0.18, out);
+        this.playTone(now, 'square', 1480, 920, 0.024, 0.18, out);
         break;
 
       case 'scope':
-        this.playTone(now, 'triangle', 1200, 740, 0.035, 0.2, out);
+        this.playTone(now, 'triangle', 1250, 760, 0.035, 0.22, out);
         break;
 
-      case 'footstep_sand': {
-        const pitchJitter = 0.88 + Math.random() * 0.24;
-        this.playNoiseBurst(now, 0.065, 680 * pitchJitter, 'bandpass', 1.2, 0.24, out);
-        this.playTone(now, 'sine', 110 * pitchJitter, 55, 0.05, 0.12, out);
+      case 'footstep_sand':
+        this.playMaterialFootstep(now, event.position, out);
         break;
-      }
 
       case 'hit_flesh':
-        this.playNoiseBurst(now, 0.07, 520, 'lowpass', 1.0, 0.4, out);
-        this.playTone(now, 'sine', 140, 55, 0.06, 0.32, out);
+        this.playNoiseBurst(now, 0.07, 520, 'lowpass', 1.0, 0.42, out);
+        this.playTone(now, 'sine', 145, 55, 0.06, 0.34, out);
         break;
 
       case 'hit_headshot':
-        // Classic CS 1.6 metallic helmet dink!
-        this.playTone(now, 'triangle', 2350, 1780, 0.13, 0.48, out);
-        this.playTone(now, 'sine', 3420, 2600, 0.11, 0.34, out);
-        this.playNoiseBurst(now, 0.05, 1800, 'bandpass', 1.5, 0.35, out);
+        this.playTone(now, 'triangle', 2400, 1820, 0.13, 0.52, out);
+        this.playTone(now, 'sine', 3480, 2650, 0.11, 0.36, out);
+        this.playNoiseBurst(now, 0.05, 1850, 'bandpass', 1.5, 0.36, out);
         break;
 
       case 'bomb_beep':
-        this.playTone(now, 'sine', 1420, 1420, 0.09, 0.36, out);
-        this.playTone(now, 'triangle', 2840, 2840, 0.07, 0.1, out);
+        this.playTone(now, 'sine', 1480, 1480, 0.09, 0.38, out);
+        this.playTone(now, 'triangle', 2960, 2960, 0.07, 0.12, out);
         break;
 
       case 'bomb_plant':
@@ -168,20 +181,20 @@ export class SynthAudioEngine implements AudioPort {
         break;
 
       case 'bomb_defuse_start':
-        this.playTone(now, 'triangle', 920, 1350, 0.08, 0.22, out);
+        this.playTone(now, 'triangle', 920, 1350, 0.08, 0.24, out);
         break;
 
       case 'bomb_defused':
-        this.playTone(now, 'triangle', 660, 660, 0.08, 0.25, out);
+        this.playTone(now, 'triangle', 660, 660, 0.08, 0.26, out);
         this.playTone(now + 0.1, 'triangle', 880, 880, 0.14, 0.28, out);
         break;
 
       case 'bomb_explode':
-        this.playExplosion(now, 1.45, 1.0, out);
+        this.playExplosion(now, 1.5, 1.0, out);
         break;
 
       case 'grenade_explode':
-        this.playExplosion(now, 0.85, 0.9, out);
+        this.playExplosion(now, 0.88, 0.92, out);
         break;
 
       case 'flash_ring':
@@ -208,6 +221,32 @@ export class SynthAudioEngine implements AudioPort {
     }
   }
 
+  private playMaterialFootstep(now: number, pos: Vec3 | undefined, out: AudioNode): void {
+    const jitter = 0.88 + Math.random() * 0.24;
+    const inTunnelOrHouse =
+      pos &&
+      ((pos.x >= -52 && pos.x <= -24 && pos.z >= -18 && pos.z <= 35) ||
+        (pos.x >= 20 && pos.x <= 42 && pos.z >= 22 && pos.z <= 36));
+    const onWoodOrPlatform =
+      pos &&
+      ((pos.x >= 10 && pos.x <= 17 && pos.z >= -26 && pos.z <= 18) ||
+        (pos.x >= 24 && pos.x <= 50 && pos.z >= -48 && pos.z <= -26));
+
+    if (inTunnelOrHouse) {
+      // Hard stone/concrete slab tap inside B tunnels or Long House
+      this.playNoiseBurst(now, 0.045, 980 * jitter, 'bandpass', 1.6, 0.22, out);
+      this.playTone(now, 'triangle', 165 * jitter, 72, 0.04, 0.14, out);
+    } else if (onWoodOrPlatform) {
+      // Crisp plank/stone step on Catwalk / A Site
+      this.playNoiseBurst(now, 0.055, 780 * jitter, 'bandpass', 1.4, 0.24, out);
+      this.playTone(now, 'sine', 135 * jitter, 65, 0.045, 0.16, out);
+    } else {
+      // Classic Dust2 sand/gravel crunch
+      this.playNoiseBurst(now, 0.068, 660 * jitter, 'bandpass', 1.15, 0.25, out);
+      this.playTone(now, 'sine', 105 * jitter, 52, 0.05, 0.12, out);
+    }
+  }
+
   private computeSpatial(
     event: SoundEvent,
     listenerPos?: Vec3,
@@ -223,10 +262,10 @@ export class SynthAudioEngine implements AudioPort {
     const dz = event.position.z - listenerPos.z;
     const dist = event.distance ?? Math.hypot(dx, dy, dz);
 
-    const maxRange = event.type === 'bomb_explode' ? 140 : 85;
+    const maxRange = event.type === 'bomb_explode' ? 140 : 88;
     if (dist > maxRange) return { gain: 0, pan: 0 };
 
-    const atten = 1 / (1 + dist * 0.085);
+    const atten = 1 / (1 + dist * 0.082);
     const gain = baseVol * Math.min(1, atten);
 
     let pan = 0;
@@ -234,7 +273,7 @@ export class SynthAudioEngine implements AudioPort {
       const rightX = Math.cos(listenerYaw);
       const rightZ = -Math.sin(listenerYaw);
       const horizLen = Math.hypot(dx, dz) || 1;
-      pan = Math.max(-0.9, Math.min(0.9, (dx * rightX + dz * rightZ) / horizLen));
+      pan = Math.max(-0.92, Math.min(0.92, (dx * rightX + dz * rightZ) / horizLen));
     }
 
     return { gain, pan };
@@ -324,8 +363,7 @@ export class SynthAudioEngine implements AudioPort {
   }
 
   private playRadioCallout(type: SoundEventType, now: number, dest: AudioNode): void {
-    // Walkie-talkie squelch beep
-    this.playNoiseBurst(now, 0.045, 2400, 'bandpass', 2.0, 0.16, dest);
+    this.playNoiseBurst(now, 0.045, 2400, 'bandpass', 2.0, 0.18, dest);
     this.playTone(now + 0.04, 'sine', 1580, 1580, 0.04, 0.18, dest);
 
     const phraseMap: Partial<Record<SoundEventType, string>> = {
@@ -343,19 +381,23 @@ export class SynthAudioEngine implements AudioPort {
     this.lastRadioAt = perfNow;
 
     try {
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window && typeof SpeechSynthesisUtterance !== 'undefined') {
+      if (
+        typeof window !== 'undefined' &&
+        'speechSynthesis' in window &&
+        typeof SpeechSynthesisUtterance !== 'undefined'
+      ) {
         const synth = window.speechSynthesis;
         if (synth.speaking) synth.cancel();
         const utt = new SpeechSynthesisUtterance(phrase);
         utt.lang = 'en-US';
-        utt.rate = 1.12;
-        utt.pitch = 0.88;
+        utt.rate = 1.1;
+        utt.pitch = 0.86;
         utt.volume = Math.min(1, this.volume * 0.85);
         synth.speak(utt);
         return;
       }
     } catch {
-      // Fallback radio cadence if speechSynthesis unavailable
+      // Fallback radio cadence
     }
 
     this.playTone(now + 0.12, 'triangle', 740, 620, 0.09, 0.14, dest);
