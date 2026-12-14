@@ -610,7 +610,8 @@ body,
   background: #000;
 }
 
-#xash-canvas {
+#canvas,
+.xash-canvas {
   display: block;
   width: 100%;
   height: 100%;
