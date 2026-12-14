@@ -1,0 +1,20 @@
+{
+  "name": "@cs16/web-classic",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host 127.0.0.1 --port 4174 --strictPort",
+    "typecheck": "tsc --noEmit",
+    "fetch-engine": "bash ../../scripts/fetch-xash-wasm.sh"
+  },
+  "dependencies": {
+    "fflate": "^0.8.2",
+    "xash3d-fwgs": "1.2.2"
+  },
+  "devDependencies": {
+    "vite": "^6.2.0"
+  }
+}
