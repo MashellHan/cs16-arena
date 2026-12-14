@@ -12,6 +12,39 @@ enum PointerLockBridgeScript {
         } catch (_) {}
       };
 
+      // Forward JS logs & uncaught errors to native macOS host for diagnostics
+      try {
+        const formatArgs = (args) =>
+          Array.from(args)
+            .map((a) => {
+              if (a instanceof Error) return a.stack || a.message || String(a);
+              if (typeof a === 'object' && a !== null) {
+                try { return JSON.stringify(a); } catch (_) { return String(a); }
+              }
+              return String(a);
+            })
+            .join(' ');
+
+        for (const lvl of ['warn', 'error']) {
+          const orig = console[lvl];
+          console[lvl] = function(...args) {
+            postNative({ type: 'console', level: lvl, text: formatArgs(args).slice(0, 1200) });
+            return orig.apply(this, args);
+          };
+        }
+
+        window.addEventListener('error', (ev) => {
+          const msg = ev.error ? (ev.error.stack || ev.error.message) : `${ev.message} (${ev.filename}:${ev.lineno})`;
+          postNative({ type: 'console', level: 'error', text: `[window.error] ${msg}` });
+        });
+
+        window.addEventListener('unhandledrejection', (ev) => {
+          const r = ev.reason;
+          const msg = r instanceof Error ? (r.stack || r.message) : String(r);
+          postNative({ type: 'console', level: 'error', text: `[unhandledrejection] ${msg}` });
+        });
+      } catch (_) {}
+
       const proto = Document.prototype;
       const origLockedDesc = Object.getOwnPropertyDescriptor(proto, 'pointerLockElement');
       const origExit = proto.exitPointerLock;

@@ -46,6 +46,27 @@ const IDB_KEY = 'active-archive';
 const IDB_CHUNK_BYTES = 16 * 1024 * 1024; // 16MB (< Chromium 128MB IPC limit)
 const IDB_TIMEOUT_MS = 5000;
 
+const UNUSED_HL1_SOUND_PREFIXES = [
+  'valve/sound/scientist/',
+  'valve/sound/barney/',
+  'valve/sound/hgrunt/',
+  'valve/sound/nihilanth/',
+  'valve/sound/agrunt/',
+  'valve/sound/aslave/',
+  'valve/sound/bullchicken/',
+  'valve/sound/garg/',
+  'valve/sound/hassassin/',
+  'valve/sound/houndeye/',
+  'valve/sound/ichthyosaur/',
+  'valve/sound/tentacle/',
+  'valve/sound/turret/',
+  'valve/sound/vort/',
+  'valve/sound/holo/',
+  'valve/sound/tride/',
+  'valve/sound/apache/',
+  'valve/sound/osprey/',
+];
+
 const SKIPPED_EXTENSIONS = new Set([
   'exe', 'dll', 'so', 'dylib', 'pdb', 'lib', 'exp', 'msi', 'bat', 'sh', 'cmd', 'com',
 ]);
@@ -97,6 +118,17 @@ function normalizeGameAssetPath(rawPath: string): string | null {
   // Never let user archive overwrite engine extras.pk3
   const relLower = rel.toLowerCase();
   if (relLower === 'cstrike/extras.pk3' || relLower === 'valve/extras.pk3') {
+    return null;
+  }
+
+  // Skip unused HL1 single-player / overview bloat so WKWebView stays well below OOM limits
+  if (
+    relLower.startsWith('valve/overviews/') ||
+    relLower.startsWith('valve/maps/') ||
+    (relLower.startsWith('valve/resource/') && relLower.endsWith('.tga')) ||
+    (relLower.startsWith('cstrike/overviews/') && relLower.endsWith('.bmp')) ||
+    UNUSED_HL1_SOUND_PREFIXES.some((p) => relLower.startsWith(p))
+  ) {
     return null;
   }
 
@@ -705,6 +737,17 @@ export class XashClassicEngine implements ClassicEnginePort {
     this.useYaPB = useYaPBRuntime;
     this.currentMap = map;
 
+    // If assets were previously drained into MEMFS on an earlier boot, re-load them cleanly
+    if (this.assets && this.assets.files.size === 0) {
+      const cached = await this.loadAssetsFromCache();
+      if (!cached) {
+        const hasLocal = await this.probeLocalArchive('game-assets/valve.zip', engineBaseUrl);
+        if (hasLocal) {
+          await this.loadAssetsFromUrl('game-assets/valve.zip', engineBaseUrl);
+        }
+      }
+    }
+
     this.emitStatus({ stage: 'initializing', message: '加载 Xash3D-FWGS & CS 1.6 WASM 引擎...' });
 
     const urls = {
@@ -720,26 +763,14 @@ export class XashClassicEngine implements ClassicEnginePort {
       cstrikeExtras: resolveUrl('engine/cstrike/extras.pk3', engineBaseUrl),
     };
 
-    const [
-      filesystemBuf,
-      menuBuf,
-      clientBuf,
-      valveExtrasBuf,
-      cstrikeExtrasBuf,
-      csServerBuf,
-    ] = await Promise.all([
-      this.fetchBinary(urls.filesystem, 'filesystem_stdio.wasm'),
-      this.fetchBinary(urls.menu, 'menu_emscripten_wasm32.wasm'),
-      this.fetchBinary(urls.client, 'client_emscripten_wasm32.wasm'),
-      this.fetchBinary(urls.valveExtras, 'valve/extras.pk3'),
-      this.fetchBinary(urls.cstrikeExtras, 'cstrike/extras.pk3'),
-      this.fetchBinary(urls.csServer, 'cs_emscripten_wasm32.wasm'),
-    ]);
+    let effectiveRenderer: Xash3DRenderer = renderer as Xash3DRenderer;
+    if (effectiveRenderer === 'soft' && typeof WebGL2RenderingContext !== 'undefined') {
+      this.emitLog('[renderer] soft renderer exceeds xash.wasm 256MB fixed heap with CS1.6; switching to WebGL2 (gles3compat)');
+      effectiveRenderer = 'gles3compat';
+    }
 
-    const yapbBuf: Uint8Array | null = null;
-
-    const width = canvas.width || 1280;
-    const height = canvas.height || 800;
+    const width = effectiveRenderer === 'soft' ? 640 : canvas.width || 1280;
+    const height = effectiveRenderer === 'soft' ? 480 : canvas.height || 800;
     const engineArgs = [
       '-game', 'cstrike',
       '-windowed',
@@ -766,7 +797,7 @@ export class XashClassicEngine implements ClassicEnginePort {
 
     const xash = new Xash3D({
       canvas,
-      renderer: renderer as Xash3DRenderer,
+      renderer: effectiveRenderer,
       arguments: engineArgs,
       libraries: {
         xash: urls.xash,
@@ -844,18 +875,8 @@ export class XashClassicEngine implements ClassicEnginePort {
       throw new Error('Xash3D Emscripten 文件系统未就绪');
     }
 
-    this.emitStatus({ stage: 'mounting', message: '正在挂载 CS 1.6 虚拟文件系统与 YaPB 人机...' });
-    this.mountVirtualFilesystem(
-      fs,
-      filesystemBuf,
-      menuBuf,
-      clientBuf,
-      valveExtrasBuf,
-      cstrikeExtrasBuf,
-      csServerBuf,
-      yapbBuf,
-      useYaPBRuntime
-    );
+    this.emitStatus({ stage: 'mounting', message: '正在挂载 CS 1.6 虚拟文件系统与 Bot...' });
+    await this.prepareAndMountFS(fs, urls, useYaPBRuntime);
 
     this.installPointerLockAndInputBridge(canvas);
 
@@ -964,6 +985,48 @@ export class XashClassicEngine implements ClassicEnginePort {
     return new Uint8Array(await res.arrayBuffer());
   }
 
+  private async prepareAndMountFS(
+    fs: EmscriptenFS,
+    urls: {
+      filesystem: string;
+      menu: string;
+      client: string;
+      valveExtras: string;
+      cstrikeExtras: string;
+      csServer: string;
+      yapb: string;
+    },
+    useYaPB: boolean
+  ): Promise<void> {
+    const [
+      filesystemBuf,
+      menuBuf,
+      clientBuf,
+      valveExtrasBuf,
+      cstrikeExtrasBuf,
+      csServerBuf,
+    ] = await Promise.all([
+      this.fetchBinary(urls.filesystem, 'filesystem_stdio.wasm'),
+      this.fetchBinary(urls.menu, 'menu_emscripten_wasm32.wasm'),
+      this.fetchBinary(urls.client, 'client_emscripten_wasm32.wasm'),
+      this.fetchBinary(urls.valveExtras, 'valve/extras.pk3'),
+      this.fetchBinary(urls.cstrikeExtras, 'cstrike/extras.pk3'),
+      this.fetchBinary(urls.csServer, 'cs_emscripten_wasm32.wasm'),
+    ]);
+
+    this.mountVirtualFilesystem(
+      fs,
+      filesystemBuf,
+      menuBuf,
+      clientBuf,
+      valveExtrasBuf,
+      cstrikeExtrasBuf,
+      csServerBuf,
+      null,
+      useYaPB
+    );
+  }
+
   private mountVirtualFilesystem(
     fs: EmscriptenFS,
     filesystemBuf: Uint8Array,
@@ -973,7 +1036,7 @@ export class XashClassicEngine implements ClassicEnginePort {
     cstrikeExtras: Uint8Array,
     csServerWasm: Uint8Array,
     yapbWasm: Uint8Array | null,
-    useYaPB: boolean
+    _useYaPB: boolean
   ): void {
     ensureDir(fs, '/rodir/valve');
     ensureDir(fs, '/rodir/cstrike/dlls');
@@ -991,6 +1054,8 @@ export class XashClassicEngine implements ClassicEnginePort {
           ensureDir(fs, target.slice(0, slashIdx));
         }
         fs.writeFile(target, bytes);
+        // Drain JS Map reference immediately so JS heap doesn't duplicate ~400MB with MEMFS
+        this.assets.files.delete(relPath);
       }
     }
 
