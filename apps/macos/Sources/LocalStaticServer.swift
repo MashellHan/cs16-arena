@@ -6,6 +6,7 @@ final class LocalStaticServer {
     private let queue = DispatchQueue(label: "com.cs16arena.httpserver", qos: .userInitiated)
     private var listener: NWListener?
     private(set) var port: UInt16 = 0
+    private static let streamChunkSize = 2 * 1024 * 1024 // 2 MB chunks for 251MB+ assets
 
     init(rootURL: URL) {
         self.rootURL = rootURL.standardizedFileURL
@@ -80,8 +81,7 @@ final class LocalStaticServer {
                 connection.cancel()
                 return
             }
-            if let error = error {
-                _ = error
+            if error != nil {
                 connection.cancel()
                 return
             }
@@ -153,7 +153,8 @@ final class LocalStaticServer {
         }
 
         guard FileManager.default.fileExists(atPath: targetURL.path, isDirectory: &isDir), !isDir.boolValue,
-              let fileData = try? Data(contentsOf: targetURL) else {
+              let attrs = try? FileManager.default.attributesOfItem(atPath: targetURL.path),
+              let fileSizeNum = attrs[.size] as? NSNumber else {
             if relativePath == "favicon.ico" {
                 sendResponse(status: "204 No Content", contentType: "image/x-icon", body: Data(), contentLengthOverride: 0, on: connection)
                 return
@@ -162,14 +163,71 @@ final class LocalStaticServer {
             return
         }
 
+        let fileSize = fileSizeNum.uint64Value
         let mime = Self.mimeType(forExtension: targetURL.pathExtension.lowercased())
-        sendResponse(
-            status: "200 OK",
-            contentType: mime,
-            body: method == "HEAD" ? Data() : fileData,
-            contentLengthOverride: fileData.count,
-            on: connection
-        )
+
+        if method == "HEAD" || fileSize == 0 {
+            sendResponse(
+                status: "200 OK",
+                contentType: mime,
+                body: Data(),
+                contentLengthOverride: Int(fileSize),
+                on: connection
+            )
+            return
+        }
+
+        guard let fileHandle = try? FileHandle(forReadingFrom: targetURL) else {
+            sendResponse(status: "500 Internal Server Error", contentType: "text/plain; charset=utf-8", body: Data("Read Error".utf8), on: connection)
+            return
+        }
+
+        let headerDataOut = buildHeaderData(status: "200 OK", contentType: mime, contentLength: fileSize)
+        connection.send(content: headerDataOut, completion: .contentProcessed { [weak self] error in
+            guard let self = self, error == nil else {
+                try? fileHandle.close()
+                connection.cancel()
+                return
+            }
+            self.streamNextChunk(from: fileHandle, on: connection)
+        })
+    }
+
+    private func streamNextChunk(from fileHandle: FileHandle, on connection: NWConnection) {
+        let chunk: Data = autoreleasepool {
+            fileHandle.readData(ofLength: Self.streamChunkSize)
+        }
+        if chunk.isEmpty {
+            try? fileHandle.close()
+            connection.send(content: nil, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in
+                connection.cancel()
+            })
+            return
+        }
+
+        connection.send(content: chunk, completion: .contentProcessed { [weak self] error in
+            guard let self = self, error == nil else {
+                try? fileHandle.close()
+                connection.cancel()
+                return
+            }
+            self.streamNextChunk(from: fileHandle, on: connection)
+        })
+    }
+
+    private func buildHeaderData(status: String, contentType: String, contentLength: UInt64) -> Data {
+        let header = [
+            "HTTP/1.1 \(status)",
+            "Content-Type: \(contentType)",
+            "Content-Length: \(contentLength)",
+            "Cache-Control: no-cache",
+            "Cross-Origin-Opener-Policy: same-origin",
+            "Cross-Origin-Embedder-Policy: credentialless",
+            "Connection: close",
+            "",
+            ""
+        ].joined(separator: "\r\n")
+        return Data(header.utf8)
     }
 
     private func sendResponse(
@@ -179,21 +237,11 @@ final class LocalStaticServer {
         contentLengthOverride: Int? = nil,
         on connection: NWConnection
     ) {
-        let length = contentLengthOverride ?? body.count
-        let header = [
-            "HTTP/1.1 \(status)",
-            "Content-Type: \(contentType)",
-            "Content-Length: \(length)",
-            "Cache-Control: no-cache",
-            "Cross-Origin-Opener-Policy: same-origin",
-            "Cross-Origin-Embedder-Policy: require-corp",
-            "Connection: close",
-            "",
-            ""
-        ].joined(separator: "\r\n")
-
-        var packet = Data(header.utf8)
-        packet.append(body)
+        let length = UInt64(contentLengthOverride ?? body.count)
+        var packet = buildHeaderData(status: status, contentType: contentType, contentLength: length)
+        if !body.isEmpty {
+            packet.append(body)
+        }
 
         connection.send(content: packet, completion: .contentProcessed { _ in
             connection.cancel()
@@ -212,6 +260,8 @@ final class LocalStaticServer {
         case "webp": return "image/webp"
         case "ico": return "image/x-icon"
         case "wasm": return "application/wasm"
+        case "zip": return "application/zip"
+        case "pk3": return "application/octet-stream"
         case "woff2": return "font/woff2"
         case "woff": return "font/woff"
         case "ttf": return "font/ttf"
