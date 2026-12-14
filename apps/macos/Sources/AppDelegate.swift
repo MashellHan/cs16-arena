@@ -72,6 +72,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
         window.delegate = self
 
         webView = ArenaWebView(frame: window.contentView!.bounds, configuration: config)
+        if #available(macOS 13.3, *) {
+            webView.isInspectable = true
+        }
         webView.autoresizingMask = [.width, .height]
         webView.uiDelegate = self
         webView.navigationDelegate = self
@@ -170,6 +173,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         window.makeFirstResponder(webView)
+        if ProcessInfo.processInfo.environment["CS16_DIAG_AUTOSTART"] == "1" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+                self?.webView?.evaluateJavaScript(
+                    "document.getElementById('start-btn')?.click();",
+                    completionHandler: nil
+                )
+            }
+            for sec in [14.0, 22.0] {
+                DispatchQueue.main.asyncAfter(deadline: .now() + sec) { [weak self] in
+                    self?.dumpDiagnosticSnapshot(sec: Int(sec))
+                }
+            }
+        }
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        logDiag("[WKNavigation] didFail: \(error.localizedDescription)")
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        logDiag("[WKNavigation] didFailProvisional: \(error.localizedDescription)")
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        logDiag("[WKWebView] WebContent process terminated (memory pressure or crash); reloading launcher.")
+        releaseNativePointerLock()
+        if let url = URL(string: "http://127.0.0.1:\(localPort)/index.html") {
+            webView.load(URLRequest(url: url))
+        }
     }
 
     // MARK: - WKScriptMessageHandler
@@ -180,6 +212,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
               let type = dict["type"] as? String else { return }
 
         switch type {
+        case "console":
+            let level = (dict["level"] as? String) ?? "log"
+            let text = (dict["text"] as? String) ?? ""
+            if level == "error" || ProcessInfo.processInfo.environment["CS16_DIAG_LOG"] != nil {
+                logDiag("[JS:\(level)] \(text)")
+            }
         case "requestPointerLock":
             // If native WebKit pointer lock didn't engage, activate CGAssociateMouseAndMouseCursorPosition fallback
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { [weak self] in
@@ -311,5 +349,67 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
         alert.messageText = title
         alert.informativeText = message
         alert.runModal()
+    }
+
+    private func logDiag(_ line: String) {
+        let msg = "\(line)\n"
+        fputs(msg, stderr)
+        if let logPath = ProcessInfo.processInfo.environment["CS16_DIAG_LOG"], !logPath.isEmpty {
+            if let data = msg.data(using: .utf8) {
+                if FileManager.default.fileExists(atPath: logPath),
+                   let fh = try? FileHandle(forWritingTo: URL(fileURLWithPath: logPath)) {
+                    _ = try? fh.seekToEnd()
+                    try? fh.write(contentsOf: data)
+                    try? fh.close()
+                } else {
+                    try? data.write(to: URL(fileURLWithPath: logPath))
+                }
+            }
+        }
+    }
+
+    private func dumpDiagnosticSnapshot(sec: Int) {
+        logDiag("[DIAG_TICK t=\(sec)s]")
+        let js = """
+        (() => {
+          const c = document.getElementById('canvas');
+          const stage = document.getElementById('game-stage');
+          const logs = (document.getElementById('console-log-box')?.textContent || '').split('\\n').slice(-25).join('\\n');
+          let glInfo = 'no-canvas';
+          if (c) {
+            const gl2 = c.getContext('webgl2');
+            const gl1 = c.getContext('webgl');
+            const d2 = c.getContext('2d');
+            glInfo = `size=${c.width}x${c.height} css=${c.clientWidth}x${c.clientHeight} gl2=${!!gl2} gl1=${!!gl1} c2d=${!!d2}`;
+          }
+          return JSON.stringify({
+            stageActive: stage?.classList.contains('active'),
+            glInfo,
+            logsTail: logs
+          });
+        })();
+        """
+        webView?.evaluateJavaScript(js) { [weak self] result, err in
+            if let err = err {
+                self?.logDiag("[DIAG_SNAP_ERR t=\(sec)s] \(err.localizedDescription)")
+            } else if let str = result as? String {
+                self?.logDiag("[DIAG_SNAP t=\(sec)s] \(str)")
+            }
+        }
+        if (sec == 14 || sec == 22),
+           let snapDir = ProcessInfo.processInfo.environment["CS16_DIAG_SNAPSHOT_DIR"], !snapDir.isEmpty {
+            webView?.takeSnapshot(with: nil) { [weak self] image, err in
+                if let img = image, let tiff = img.tiffRepresentation,
+                   let rep = NSBitmapImageRep(data: tiff),
+                   let png = rep.representation(using: .png, properties: [:]) {
+                    let outURL = URL(fileURLWithPath: snapDir, isDirectory: true)
+                        .appendingPathComponent("wk_snap_\(sec).png")
+                    try? png.write(to: outURL)
+                    self?.logDiag("[DIAG_IMG] saved \(outURL.path)")
+                } else if let err = err {
+                    self?.logDiag("[DIAG_IMG_ERR] \(err.localizedDescription)")
+                }
+            }
+        }
     }
 }

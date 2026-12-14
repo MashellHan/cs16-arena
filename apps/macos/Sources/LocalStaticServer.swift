@@ -3,7 +3,7 @@ import Network
 
 final class LocalStaticServer {
     private let rootURL: URL
-    private let queue = DispatchQueue(label: "com.cs16arena.httpserver", qos: .userInitiated)
+    private let queue = DispatchQueue(label: "com.cs16arena.httpserver", qos: .userInitiated, attributes: .concurrent)
     private var listener: NWListener?
     private(set) var port: UInt16 = 0
     private static let streamChunkSize = 2 * 1024 * 1024 // 2 MB chunks for 251MB+ assets
