@@ -48,7 +48,9 @@ export class FirstPersonViewmodel {
   private woodMat: THREE.MeshStandardMaterial;
   private oliveChassisMat: THREE.MeshStandardMaterial;
   private sleeveMat: THREE.MeshStandardMaterial;
+  private cuffMat: THREE.MeshStandardMaterial;
   private gloveMat: THREE.MeshStandardMaterial;
+  private knuckleMat: THREE.MeshStandardMaterial;
   private skinMat: THREE.MeshStandardMaterial;
   private brassMat: THREE.MeshStandardMaterial;
   private sightDotMat: THREE.MeshBasicMaterial;
@@ -69,63 +71,86 @@ export class FirstPersonViewmodel {
   constructor(textures?: MaterialTextureSet) {
     this.gunmetalMat = new THREE.MeshStandardMaterial({
       map: textures?.gunmetal ?? null,
-      color: 0x525a63,
-      metalness: 0.78,
-      roughness: 0.34,
+      color: 0x9aa6b2,
+      emissive: 0x161b20,
+      metalness: 0.72,
+      roughness: 0.3,
     });
     this.darkSteelMat = new THREE.MeshStandardMaterial({
       map: textures?.gunmetal ?? null,
-      color: 0x353b42,
-      metalness: 0.74,
-      roughness: 0.38,
+      color: 0x606973,
+      emissive: 0x101316,
+      metalness: 0.65,
+      roughness: 0.36,
     });
     this.chromeMat = new THREE.MeshStandardMaterial({
-      color: 0xc9d2da,
-      metalness: 0.9,
-      roughness: 0.2,
+      color: 0xd8e2ec,
+      emissive: 0x1e242a,
+      metalness: 0.88,
+      roughness: 0.18,
     });
     this.polymerMat = new THREE.MeshStandardMaterial({
-      color: 0x2c3035,
-      metalness: 0.18,
-      roughness: 0.72,
+      color: 0x474e56,
+      emissive: 0x101214,
+      metalness: 0.16,
+      roughness: 0.64,
     });
     this.woodMat = new THREE.MeshStandardMaterial({
       map: textures?.wood_stock ?? null,
-      color: 0xa65a2a,
+      color: 0xe29a62,
+      emissive: 0x1c0f06,
       metalness: 0.05,
-      roughness: 0.6,
+      roughness: 0.52,
     });
     this.oliveChassisMat = new THREE.MeshStandardMaterial({
-      color: 0x4e633f,
+      color: 0x678054,
+      emissive: 0x10160c,
       metalness: 0.14,
-      roughness: 0.68,
+      roughness: 0.6,
     });
     this.sleeveMat = new THREE.MeshStandardMaterial({
       map: textures?.glove ?? null,
-      color: 0x434d42,
+      color: 0xdce4d2,
+      emissive: 0x141812,
+      metalness: 0.04,
+      roughness: 0.84,
+    });
+    this.cuffMat = new THREE.MeshStandardMaterial({
+      color: 0x555e49,
+      emissive: 0x0e100c,
       metalness: 0.05,
-      roughness: 0.88,
+      roughness: 0.85,
     });
     this.gloveMat = new THREE.MeshStandardMaterial({
-      color: 0x252728,
+      color: 0x4a5056,
+      emissive: 0x121416,
       metalness: 0.08,
-      roughness: 0.82,
+      roughness: 0.72,
+    });
+    this.knuckleMat = new THREE.MeshStandardMaterial({
+      color: 0x7b838c,
+      emissive: 0x141618,
+      metalness: 0.25,
+      roughness: 0.55,
     });
     this.skinMat = new THREE.MeshStandardMaterial({
-      color: 0xc89a74,
+      color: 0xe0b28a,
+      emissive: 0x1c120a,
       metalness: 0.02,
-      roughness: 0.76,
+      roughness: 0.72,
     });
     this.brassMat = new THREE.MeshStandardMaterial({
-      color: 0xd4a644,
+      color: 0xe2b44e,
+      emissive: 0x1c1406,
       metalness: 0.85,
-      roughness: 0.25,
+      roughness: 0.22,
     });
     this.sightDotMat = new THREE.MeshBasicMaterial({ color: 0x9bf59b });
     this.scopeGlassMat = new THREE.MeshStandardMaterial({
-      color: 0x2e6f8c,
+      color: 0x3b8eb3,
+      emissive: 0x0d2836,
       metalness: 0.9,
-      roughness: 0.1,
+      roughness: 0.08,
     });
 
     this.root.add(this.weaponAnchor);
@@ -280,7 +305,7 @@ export class FirstPersonViewmodel {
 
     this.weaponAnchor.rotation.set(
       kickPitch - drawOffset * 0.45 - this.reloadTilt * 0.42 - slashSweep * 0.35,
-      -0.05 + slashSweep * 0.52 - this.reloadTilt * 0.18,
+      -0.065 + slashSweep * 0.52 - this.reloadTilt * 0.18,
       this.reloadTilt * 0.35 + slashSweep * 0.42
     );
   }
@@ -293,62 +318,97 @@ export class FirstPersonViewmodel {
     return this.ejectLocalPos.clone().add(this.weaponAnchor.position);
   }
 
+  private addArticulatedFingers(
+    parent: THREE.Group,
+    x: number,
+    y: number,
+    z: number,
+    rotZ: number,
+    spread = 0.011
+  ): void {
+    for (let i = 0; i < 4; i++) {
+      const f = makeCyl(0.0052, 0.0046, 0.036, this.skinMat, 8);
+      f.rotation.z = rotZ;
+      f.position.set(x, y - i * spread * 0.45, z - i * spread);
+      parent.add(f);
+    }
+  }
+
   private addTacticalHands(
     g: THREE.Group,
     mode: 'pistol' | 'rifle' | 'knife' | 'utility'
   ): void {
-    // Right forearm + cuff + fingerless tactical glove on pistol grip
+    // Right forearm (tapered camo cylinder + wrist strap + fingerless padded glove)
     const rightArm = new THREE.Group();
-    const rSleeve = makeBox(0.072, 0.072, 0.24, this.sleeveMat);
-    rSleeve.position.set(0.035, -0.095, 0.17);
-    rSleeve.rotation.set(0.24, -0.18, 0);
+    const rSleeve = makeCyl(0.034, 0.044, 0.23, this.sleeveMat, 12);
+    rSleeve.position.set(0.04, -0.082, 0.155);
+    rSleeve.rotation.set(Math.PI / 2 + 0.25, 0, -0.2);
 
-    const rPalm = makeBox(0.052, 0.062, 0.068, this.gloveMat);
-    rPalm.position.set(0.005, -0.042, 0.015);
-    rPalm.rotation.x = 0.2;
+    const rCuff = makeCyl(0.033, 0.034, 0.028, this.cuffMat, 12);
+    rCuff.position.set(0.018, -0.056, 0.055);
+    rCuff.rotation.set(Math.PI / 2 + 0.22, 0, -0.15);
 
-    const rFingers = makeBox(0.054, 0.042, 0.045, this.skinMat);
-    rFingers.position.set(-0.006, -0.044, -0.014);
-    const rThumb = makeBox(0.022, 0.024, 0.048, this.skinMat);
-    rThumb.position.set(-0.026, -0.016, 0.005);
-    rThumb.rotation.y = 0.25;
+    const rPalm = makeBox(0.042, 0.052, 0.062, this.gloveMat);
+    rPalm.position.set(0.008, -0.042, 0.012);
+    rPalm.rotation.x = 0.22;
 
-    rightArm.add(rSleeve, rPalm, rFingers, rThumb);
+    const rKnuckle = makeBox(0.02, 0.044, 0.022, this.knuckleMat);
+    rKnuckle.position.set(0.026, -0.04, 0.008);
+    rKnuckle.rotation.x = 0.22;
+
+    const rThumb = makeCyl(0.006, 0.005, 0.042, this.skinMat, 8);
+    rThumb.position.set(-0.022, -0.014, 0.004);
+    rThumb.rotation.y = 0.28;
+
+    this.addArticulatedFingers(rightArm, -0.012, -0.032, -0.004, 1.25, 0.011);
+    rightArm.add(rSleeve, rCuff, rPalm, rKnuckle, rThumb);
     g.add(rightArm);
 
     if (mode === 'rifle') {
-      // Left support arm reaching forward under handguard
-      const lSleeve = makeBox(0.068, 0.068, 0.25, this.sleeveMat);
-      lSleeve.position.set(-0.115, -0.075, -0.05);
-      lSleeve.rotation.set(0.14, 0.56, -0.18);
+      // Left support forearm cradling handguard
+      const lSleeve = makeCyl(0.033, 0.043, 0.24, this.sleeveMat, 12);
+      lSleeve.position.set(-0.11, -0.072, -0.06);
+      lSleeve.rotation.set(Math.PI / 2 + 0.16, 0, 0.56);
 
-      const lGlove = makeBox(0.054, 0.046, 0.072, this.gloveMat);
-      lGlove.position.set(-0.016, -0.024, -0.22);
-      lGlove.rotation.y = 0.28;
+      const lCuff = makeCyl(0.032, 0.033, 0.028, this.cuffMat, 12);
+      lCuff.position.set(-0.052, -0.045, -0.165);
+      lCuff.rotation.set(Math.PI / 2 + 0.14, 0, 0.45);
 
-      const lFingers = makeBox(0.046, 0.03, 0.048, this.skinMat);
-      lFingers.position.set(0.014, -0.014, -0.23);
+      const lGlove = makeBox(0.046, 0.036, 0.064, this.gloveMat);
+      lGlove.position.set(-0.015, -0.026, -0.22);
+      lGlove.rotation.y = 0.25;
 
-      g.add(lSleeve, lGlove, lFingers);
+      const lKnuckle = makeBox(0.048, 0.014, 0.024, this.knuckleMat);
+      lKnuckle.position.set(-0.022, -0.018, -0.215);
+      lKnuckle.rotation.y = 0.25;
+
+      this.addArticulatedFingers(g, 0.018, -0.014, -0.205, 0.45, 0.011);
+      g.add(lSleeve, lCuff, lGlove, lKnuckle);
     } else if (mode === 'pistol') {
       // Classic CS 1.6 two-handed Weaver pistol support grip
-      const lSleeve = makeBox(0.064, 0.064, 0.22, this.sleeveMat);
-      lSleeve.position.set(-0.11, -0.085, 0.08);
-      lSleeve.rotation.set(0.2, 0.52, -0.15);
+      const lSleeve = makeCyl(0.032, 0.042, 0.22, this.sleeveMat, 12);
+      lSleeve.position.set(-0.105, -0.082, 0.085);
+      lSleeve.rotation.set(Math.PI / 2 + 0.22, 0, 0.54);
 
-      const lGlove = makeBox(0.055, 0.05, 0.068, this.gloveMat);
-      lGlove.position.set(-0.014, -0.048, 0.005);
-      lGlove.rotation.y = 0.35;
+      const lCuff = makeCyl(0.031, 0.032, 0.026, this.cuffMat, 12);
+      lCuff.position.set(-0.052, -0.062, 0.028);
+      lCuff.rotation.set(Math.PI / 2 + 0.18, 0, 0.46);
 
-      const lFingers = makeBox(0.05, 0.032, 0.04, this.skinMat);
-      lFingers.position.set(0.008, -0.05, -0.014);
+      const lGlove = makeBox(0.046, 0.042, 0.058, this.gloveMat);
+      lGlove.position.set(-0.014, -0.048, 0.004);
+      lGlove.rotation.y = 0.32;
 
-      g.add(lSleeve, lGlove, lFingers);
+      const lKnuckle = makeBox(0.02, 0.038, 0.046, this.knuckleMat);
+      lKnuckle.position.set(-0.034, -0.048, 0.002);
+      lKnuckle.rotation.y = 0.32;
+
+      this.addArticulatedFingers(g, 0.008, -0.042, -0.01, 1.3, 0.01);
+      g.add(lSleeve, lCuff, lGlove, lKnuckle);
     } else if (mode === 'utility') {
-      const lSleeve = makeBox(0.064, 0.064, 0.21, this.sleeveMat);
-      lSleeve.position.set(-0.105, -0.075, 0.04);
-      lSleeve.rotation.set(0.18, 0.48, 0);
-      const lGlove = makeBox(0.05, 0.046, 0.062, this.gloveMat);
+      const lSleeve = makeCyl(0.032, 0.042, 0.21, this.sleeveMat, 12);
+      lSleeve.position.set(-0.105, -0.072, 0.045);
+      lSleeve.rotation.set(Math.PI / 2 + 0.18, 0, 0.5);
+      const lGlove = makeBox(0.044, 0.04, 0.056, this.gloveMat);
       lGlove.position.set(-0.052, -0.012, -0.075);
       g.add(lSleeve, lGlove);
     }
@@ -398,7 +458,7 @@ export class FirstPersonViewmodel {
       g.add(handle, guard, blade, spine, tip);
       muzzlePos.set(0, 0.03, -0.25);
     } else if (id === 'usp' || id === 'glock' || id === 'deagle') {
-      basePos.set(0.145, -0.095, -0.31);
+      basePos.set(0.145, -0.092, -0.32);
       this.addTacticalHands(g, 'pistol');
 
       const isDeagle = id === 'deagle';
@@ -406,56 +466,79 @@ export class FirstPersonViewmodel {
       const slideMat = isDeagle ? this.chromeMat : this.gunmetalMat;
       const slideLen = isDeagle ? 0.255 : 0.195;
 
-      // Pistol grip + trigger guard
+      // Pistol grip + trigger guard + trigger
       const grip = makeBox(0.032, 0.095, 0.05, this.polymerMat);
       grip.position.set(0, -0.042, 0.01);
       grip.rotation.x = 0.24;
 
-      const trigGuard = makeBox(0.014, 0.026, 0.045, this.polymerMat);
+      const trigGuard = makeBox(0.012, 0.024, 0.046, this.polymerMat);
       trigGuard.position.set(0, -0.008, -0.045);
+      const trigger = makeBox(0.006, 0.018, 0.008, this.chromeMat);
+      trigger.position.set(0, -0.004, -0.035);
+      trigger.rotation.x = 0.3;
 
-      const frame = makeBox(0.032, 0.022, slideLen * 0.94, isDeagle ? this.darkSteelMat : this.polymerMat);
+      const frame = makeBox(
+        0.032,
+        0.022,
+        slideLen * 0.94,
+        isDeagle ? this.darkSteelMat : this.polymerMat
+      );
       frame.position.set(0, 0.012, -slideLen * 0.42);
 
-      // Moving slide
+      // Underbarrel accessory rail accent
+      const rail = makeBox(0.024, 0.007, 0.065, this.gunmetalMat);
+      rail.position.set(0, 0.001, -slideLen * 0.65);
+
+      // Moving slide with beveled top spine
       const slideGroup = new THREE.Group();
       const slideBaseZ = -slideLen * 0.44;
       slideGroup.position.set(0, 0.036, slideBaseZ);
       slideGroup.userData.baseZ = slideBaseZ;
 
-      const slideMain = makeBox(0.035, 0.031, slideLen, slideMat);
-      slideGroup.add(slideMain);
+      const slideMain = makeBox(0.035, 0.026, slideLen, slideMat);
+      const slideBevel = makeBox(0.026, 0.008, slideLen * 0.98, slideMat);
+      slideBevel.position.y = 0.015;
+      slideGroup.add(slideMain, slideBevel);
 
       if (isDeagle) {
-        const rib = makeBox(0.026, 0.014, slideLen * 0.85, this.chromeMat);
-        rib.position.set(0, 0.016, -0.012);
+        const rib = makeBox(0.022, 0.012, slideLen * 0.85, this.chromeMat);
+        rib.position.set(0, 0.019, -0.012);
         slideGroup.add(rib);
       }
 
       // Ejection port barrel hood contrast
-      const port = makeBox(0.024, 0.008, 0.044, isDeagle ? this.darkSteelMat : this.chromeMat);
-      port.position.set(0.006, 0.014, -0.015);
+      const port = makeBox(0.024, 0.009, 0.044, isDeagle ? this.darkSteelMat : this.chromeMat);
+      port.position.set(0.006, 0.016, -0.015);
       slideGroup.add(port);
 
       // Rear + front sights with glowing tritium dots
-      const rearL = makeBox(0.008, 0.011, 0.012, this.darkSteelMat);
-      rearL.position.set(-0.01, 0.02, slideLen * 0.44);
-      const rearR = makeBox(0.008, 0.011, 0.012, this.darkSteelMat);
-      rearR.position.set(0.01, 0.02, slideLen * 0.44);
-      const frontS = makeBox(0.007, 0.012, 0.012, this.darkSteelMat);
-      frontS.position.set(0, 0.02, -slideLen * 0.44);
+      const rearL = makeBox(0.008, 0.012, 0.012, this.darkSteelMat);
+      rearL.position.set(-0.01, 0.022, slideLen * 0.44);
+      const rearR = makeBox(0.008, 0.012, 0.012, this.darkSteelMat);
+      rearR.position.set(0.01, 0.022, slideLen * 0.44);
+      const rearDotL = makeBox(0.003, 0.004, 0.003, this.sightDotMat);
+      rearDotL.position.set(-0.01, 0.023, slideLen * 0.448);
+      const rearDotR = makeBox(0.003, 0.004, 0.003, this.sightDotMat);
+      rearDotR.position.set(0.01, 0.023, slideLen * 0.448);
+
+      const frontS = makeBox(0.007, 0.013, 0.012, this.darkSteelMat);
+      frontS.position.set(0, 0.022, -slideLen * 0.44);
       const frontDot = makeBox(0.004, 0.005, 0.004, this.sightDotMat);
-      frontDot.position.set(0, 0.022, -slideLen * 0.43);
-      slideGroup.add(rearL, rearR, frontS, frontDot);
+      frontDot.position.set(0, 0.024, -slideLen * 0.43);
+      slideGroup.add(rearL, rearR, rearDotL, rearDotR, frontS, frontDot);
 
       slideOrBolt = slideGroup;
-      g.add(grip, trigGuard, frame, slideGroup);
+      g.add(grip, trigGuard, trigger, frame, rail, slideGroup);
 
       if (isUsp) {
-        const sup = makeCyl(0.016, 0.016, 0.155, this.darkSteelMat, 12);
+        const supGroup = new THREE.Group();
+        const sup = makeCyl(0.016, 0.016, 0.155, this.gunmetalMat, 14);
         sup.position.set(0, 0.034, -slideLen * 0.92 - 0.075);
-        g.add(sup);
-        silencer = sup;
+        const supRing = makeCyl(0.0175, 0.0175, 0.018, this.darkSteelMat, 14);
+        supRing.position.set(0, 0.034, -slideLen * 0.92 - 0.01);
+        supGroup.add(sup, supRing);
+        g.add(supGroup);
+        silencer = supGroup;
       }
 
       ejectPos.set(0.025, 0.045, -0.08);
@@ -493,12 +576,15 @@ export class FirstPersonViewmodel {
       ejectPos.set(0.03, 0.032, -0.1);
       muzzlePos.set(0, 0.025, -0.42);
     } else if (id === 'ak47') {
-      basePos.set(0.16, -0.115, -0.34);
+      basePos.set(0.165, -0.108, -0.35);
       this.addTacticalHands(g, 'rifle');
 
       const woodGrip = makeBox(0.032, 0.09, 0.046, this.woodMat);
       woodGrip.position.set(0, -0.042, 0.01);
       woodGrip.rotation.x = 0.28;
+
+      const trigGuard = makeBox(0.014, 0.022, 0.042, this.darkSteelMat);
+      trigGuard.position.set(0, -0.014, -0.04);
 
       const woodStock = makeBox(0.042, 0.068, 0.18, this.woodMat);
       woodStock.position.set(0, -0.006, 0.13);
@@ -506,8 +592,8 @@ export class FirstPersonViewmodel {
       const receiver = makeBox(0.048, 0.062, 0.25, this.gunmetalMat);
       receiver.position.set(0, 0.02, -0.07);
 
-      const dustCover = makeBox(0.042, 0.024, 0.22, this.darkSteelMat);
-      dustCover.position.set(0, 0.054, -0.06);
+      const dustCover = makeCyl(0.022, 0.022, 0.22, this.darkSteelMat, 10);
+      dustCover.position.set(0, 0.048, -0.06);
 
       // Shiny chrome bolt carrier
       const bolt = makeBox(0.016, 0.016, 0.065, this.chromeMat);
@@ -515,20 +601,21 @@ export class FirstPersonViewmodel {
       bolt.userData.baseZ = -0.09;
       slideOrBolt = bolt;
 
-      const woodHandguard = makeBox(0.046, 0.048, 0.165, this.woodMat);
+      const woodHandguard = makeBox(0.046, 0.046, 0.165, this.woodMat);
       woodHandguard.position.set(0, 0.014, -0.27);
+      const woodUpper = makeBox(0.034, 0.022, 0.145, this.woodMat);
+      woodUpper.position.set(0, 0.044, -0.265);
 
-      const gasTube = makeCyl(0.011, 0.011, 0.16, this.gunmetalMat);
-      gasTube.position.set(0, 0.044, -0.27);
-
-      const barrel = makeCyl(0.011, 0.011, 0.25, this.darkSteelMat);
+      const barrel = makeCyl(0.011, 0.011, 0.25, this.gunmetalMat);
       barrel.position.set(0, 0.024, -0.45);
+      const muzzleBrake = makeCyl(0.014, 0.012, 0.036, this.chromeMat);
+      muzzleBrake.position.set(0, 0.024, -0.575);
 
       // Banana curved magazine (two-segment curve)
       const magUpper = makeBox(0.028, 0.09, 0.056, this.darkSteelMat);
       magUpper.position.set(0, -0.055, -0.14);
       magUpper.rotation.x = -0.18;
-      const magLower = makeBox(0.028, 0.095, 0.054, this.darkSteelMat);
+      const magLower = makeBox(0.028, 0.095, 0.054, this.gunmetalMat);
       magLower.position.set(0, -0.13, -0.175);
       magLower.rotation.x = -0.46;
 
@@ -537,13 +624,15 @@ export class FirstPersonViewmodel {
 
       g.add(
         woodGrip,
+        trigGuard,
         woodStock,
         receiver,
         dustCover,
         bolt,
         woodHandguard,
-        gasTube,
+        woodUpper,
         barrel,
+        muzzleBrake,
         magUpper,
         magLower,
         frontSight
@@ -551,12 +640,15 @@ export class FirstPersonViewmodel {
       ejectPos.set(0.032, 0.035, -0.09);
       muzzlePos.set(0, 0.024, -0.59);
     } else if (id === 'm4a1') {
-      basePos.set(0.16, -0.115, -0.34);
+      basePos.set(0.165, -0.108, -0.35);
       this.addTacticalHands(g, 'rifle');
 
       const grip = makeBox(0.032, 0.088, 0.044, this.polymerMat);
       grip.position.set(0, -0.04, 0.01);
       grip.rotation.x = 0.26;
+
+      const trigGuard = makeBox(0.014, 0.022, 0.042, this.polymerMat);
+      trigGuard.position.set(0, -0.014, -0.04);
 
       const stock = makeBox(0.042, 0.068, 0.17, this.polymerMat);
       stock.position.set(0, 0.005, 0.13);
@@ -572,10 +664,12 @@ export class FirstPersonViewmodel {
       bolt.userData.baseZ = -0.08;
       slideOrBolt = bolt;
 
-      const handguard = makeBox(0.048, 0.052, 0.175, this.polymerMat);
+      const handguard = makeCyl(0.026, 0.026, 0.175, this.polymerMat, 10);
       handguard.position.set(0, 0.022, -0.265);
+      const topRail = makeBox(0.022, 0.01, 0.17, this.gunmetalMat);
+      topRail.position.set(0, 0.048, -0.265);
 
-      const barrel = makeCyl(0.01, 0.01, 0.18, this.darkSteelMat);
+      const barrel = makeCyl(0.01, 0.01, 0.18, this.gunmetalMat);
       barrel.position.set(0, 0.026, -0.43);
 
       const mag = makeBox(0.026, 0.145, 0.052, this.gunmetalMat);
@@ -585,15 +679,28 @@ export class FirstPersonViewmodel {
       const frontSight = makeBox(0.014, 0.042, 0.024, this.darkSteelMat);
       frontSight.position.set(0, 0.055, -0.37);
 
-      const sup = makeCyl(0.018, 0.018, 0.18, this.darkSteelMat);
+      const sup = makeCyl(0.018, 0.018, 0.18, this.gunmetalMat);
       sup.position.set(0, 0.026, -0.57);
       silencer = sup;
 
-      g.add(grip, stock, receiver, carryHandle, bolt, handguard, barrel, mag, frontSight, sup);
+      g.add(
+        grip,
+        trigGuard,
+        stock,
+        receiver,
+        carryHandle,
+        bolt,
+        handguard,
+        topRail,
+        barrel,
+        mag,
+        frontSight,
+        sup
+      );
       ejectPos.set(0.032, 0.032, -0.08);
       muzzlePos.set(0, 0.026, -0.64);
     } else if (id === 'awp') {
-      basePos.set(0.16, -0.118, -0.35);
+      basePos.set(0.165, -0.112, -0.36);
       this.addTacticalHands(g, 'rifle');
 
       const chassis = makeBox(0.052, 0.068, 0.36, this.oliveChassisMat);
@@ -602,17 +709,21 @@ export class FirstPersonViewmodel {
       const cheekRest = makeBox(0.044, 0.024, 0.13, this.polymerMat);
       cheekRest.position.set(0, 0.048, 0.08);
 
-      const barrel = makeCyl(0.013, 0.015, 0.44, this.darkSteelMat);
+      const barrel = makeCyl(0.013, 0.015, 0.44, this.gunmetalMat);
       barrel.position.set(0, 0.032, -0.45);
 
-      const muzzleBrake = makeBox(0.032, 0.028, 0.055, this.gunmetalMat);
+      const muzzleBrake = makeBox(0.032, 0.028, 0.055, this.chromeMat);
       muzzleBrake.position.set(0, 0.032, -0.67);
 
-      const scopeMount = makeBox(0.03, 0.022, 0.14, this.darkSteelMat);
+      const scopeMount = makeBox(0.03, 0.022, 0.14, this.gunmetalMat);
       scopeMount.position.set(0, 0.054, -0.11);
 
       const scopeTube = makeCyl(0.019, 0.019, 0.24, this.darkSteelMat, 14);
       scopeTube.position.set(0, 0.078, -0.12);
+
+      const turretTop = makeCyl(0.008, 0.008, 0.016, this.brassMat, 10);
+      turretTop.rotation.x = 0;
+      turretTop.position.set(0, 0.1, -0.12);
 
       const scopeBell = makeCyl(0.026, 0.019, 0.065, this.darkSteelMat, 14);
       scopeBell.position.set(0, 0.078, -0.255);
@@ -638,6 +749,7 @@ export class FirstPersonViewmodel {
         muzzleBrake,
         scopeMount,
         scopeTube,
+        turretTop,
         scopeBell,
         scopeEye,
         lens,

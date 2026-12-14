@@ -483,16 +483,16 @@ function createGunmetalTexture(): THREE.CanvasTexture {
   const { canvas, ctx } = createCanvas(128, 128);
   if (ctx) {
     const rand = seededNoise(808);
-    ctx.fillStyle = '#484f57';
+    ctx.fillStyle = '#7c8692';
     ctx.fillRect(0, 0, 128, 128);
     for (let y = 0; y < 128; y++) {
-      const v = Math.floor((rand() - 0.5) * 14);
-      ctx.fillStyle = `rgb(${72 + v}, ${78 + v}, ${86 + v})`;
+      const v = Math.floor((rand() - 0.5) * 18);
+      ctx.fillStyle = `rgb(${124 + v}, ${134 + v}, ${146 + v})`;
       ctx.fillRect(0, y, 128, 1);
     }
-    for (let i = 0; i < 400; i++) {
-      ctx.fillStyle = rand() > 0.5 ? 'rgba(220,235,245,0.06)' : 'rgba(15,18,22,0.08)';
-      ctx.fillRect(rand() * 128, rand() * 128, 6, 1);
+    for (let i = 0; i < 450; i++) {
+      ctx.fillStyle = rand() > 0.45 ? 'rgba(240,248,255,0.12)' : 'rgba(40,46,54,0.1)';
+      ctx.fillRect(rand() * 128, rand() * 128, 8, 1);
     }
   }
   return makeTexture(canvas, true, true);
@@ -502,11 +502,11 @@ function createWoodStockTexture(): THREE.CanvasTexture {
   const { canvas, ctx } = createCanvas(128, 128);
   if (ctx) {
     const rand = seededNoise(909);
-    ctx.fillStyle = '#8b4a22';
+    ctx.fillStyle = '#b96932';
     ctx.fillRect(0, 0, 128, 128);
     for (let y = 0; y < 128; y += 2) {
-      const wave = Math.sin(y * 0.25) * 10 + (rand() - 0.5) * 12;
-      ctx.fillStyle = `rgb(${Math.round(138 + wave)}, ${Math.round(74 + wave * 0.55)}, ${Math.round(34 + wave * 0.3)})`;
+      const wave = Math.sin(y * 0.25) * 14 + (rand() - 0.5) * 14;
+      ctx.fillStyle = `rgb(${Math.round(184 + wave)}, ${Math.round(104 + wave * 0.6)}, ${Math.round(48 + wave * 0.35)})`;
       ctx.fillRect(0, y, 128, 2);
     }
   }
@@ -516,13 +516,33 @@ function createWoodStockTexture(): THREE.CanvasTexture {
 function createTacticalGloveTexture(): THREE.CanvasTexture {
   const { canvas, ctx } = createCanvas(128, 128);
   if (ctx) {
-    ctx.fillStyle = '#384038';
+    const rand = seededNoise(1010);
+    // Classic CS 1.6 olive-khaki camo sleeve fabric
+    ctx.fillStyle = '#627052';
     ctx.fillRect(0, 0, 128, 128);
-    ctx.fillStyle = 'rgba(20, 24, 20, 0.35)';
-    for (let y = 0; y < 128; y += 8) {
-      for (let x = (y % 16 === 0 ? 0 : 4); x < 128; x += 8) {
-        ctx.fillRect(x, y, 4, 4);
-      }
+    const blobs = [
+      '#7f8b67',
+      '#4d5840',
+      '#8d7d59',
+      '#586649',
+    ];
+    for (let i = 0; i < 36; i++) {
+      ctx.fillStyle = blobs[i % blobs.length];
+      ctx.beginPath();
+      ctx.ellipse(
+        rand() * 128,
+        rand() * 128,
+        8 + rand() * 18,
+        6 + rand() * 14,
+        rand() * Math.PI,
+        0,
+        Math.PI * 2
+      );
+      ctx.fill();
+    }
+    ctx.fillStyle = 'rgba(25, 30, 22, 0.16)';
+    for (let y = 0; y < 128; y += 4) {
+      ctx.fillRect(0, y, 128, 1);
     }
   }
   return makeTexture(canvas, true, true);

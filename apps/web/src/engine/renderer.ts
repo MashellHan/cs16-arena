@@ -152,15 +152,42 @@ export class ArenaRenderer {
     this.renderer.toneMappingExposure = 1.08;
     this.renderer.autoClear = false;
 
-    // Viewmodel scene & lighting
+    // Viewmodel scene & bright 4-point tactical lighting
     this.vmScene = new THREE.Scene();
-    this.vmCamera = new THREE.PerspectiveCamera(66, w / h, 0.02, 4);
-    this.vmScene.add(new THREE.HemisphereLight(0xfff5e0, 0x705e48, 1.35));
-    const vmKey = new THREE.DirectionalLight(0xfff1d6, 1.55);
-    vmKey.position.set(1.6, 2.8, 2.2);
-    const vmRim = new THREE.DirectionalLight(0xa7c5e8, 0.65);
-    vmRim.position.set(-2.0, 1.0, -1.5);
-    this.vmScene.add(vmKey, vmRim);
+    this.vmCamera = new THREE.PerspectiveCamera(68, w / h, 0.02, 4);
+    this.vmScene.add(new THREE.HemisphereLight(0xfff7e6, 0x9b8668, 1.9));
+    const vmKey = new THREE.DirectionalLight(0xfff4de, 2.1);
+    vmKey.position.set(1.4, 2.6, 2.8);
+    const vmFill = new THREE.DirectionalLight(0xd9e8f8, 1.15);
+    vmFill.position.set(-2.2, 0.9, 1.8);
+    const vmRim = new THREE.DirectionalLight(0xffe7bd, 1.25);
+    vmRim.position.set(0.6, 1.8, -2.6);
+    this.vmScene.add(vmKey, vmFill, vmRim);
+
+    // Procedural desert/studio reflection environment for PBR metals (prevents black metallic surfaces!)
+    try {
+      const pmrem = new THREE.PMREMGenerator(this.renderer);
+      const envScene = new THREE.Scene();
+      const envSky = new THREE.Mesh(
+        new THREE.SphereGeometry(20, 16, 12),
+        new THREE.MeshBasicMaterial({ map: this.textures.sky, side: THREE.BackSide })
+      );
+      const envGround = new THREE.Mesh(
+        new THREE.CircleGeometry(19, 16),
+        new THREE.MeshBasicMaterial({ color: 0xd9be8f })
+      );
+      envGround.rotation.x = -Math.PI / 2;
+      envGround.position.y = -4;
+      envScene.add(envSky, envGround);
+      const envRT = pmrem.fromScene(envScene, 0.04);
+      this.scene.environment = envRT.texture;
+      this.scene.environmentIntensity = 0.45;
+      this.vmScene.environment = envRT.texture;
+      this.vmScene.environmentIntensity = 0.95;
+      pmrem.dispose();
+    } catch {
+      // Fallback gracefully in minimal headless GL contexts
+    }
 
     this.viewmodel = new FirstPersonViewmodel(this.textures);
     this.vmScene.add(this.viewmodel.root);
