@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+APP_BUNDLE="$ROOT_DIR/dist/CS 1.6 Arena.app"
+APP_BIN="$APP_BUNDLE/Contents/MacOS/CS16Arena"
+
+if [[ ! -d "$APP_BUNDLE" || ! -x "$APP_BIN" ]]; then
+  echo "Error: $APP_BUNDLE not found. Run bash scripts/build-mac.sh first." >&2
+  exit 1
+fi
+
+echo "[1/3] Verifying code signature..."
+codesign --verify --deep --strict "$APP_BUNDLE"
+
+echo "[2/3] Launching CS 1.6 Arena.app and verifying loopback HTTP server..."
+open -n "$APP_BUNDLE"
+sleep 2.5
+
+PID="$(pgrep -x CS16Arena | head -n 1 || true)"
+if [[ -z "$PID" ]]; then
+  echo "Error: CS16Arena process failed to stay alive." >&2
+  exit 1
+fi
+
+PORT="$(lsof -Pan -p "$PID" -iTCP -sTCP:LISTEN 2>/dev/null | sed -n 's/.*127\.0\.0\.1:\([0-9]*\).*/\1/p' | head -n 1 || true)"
+if [[ -z "$PORT" ]]; then
+  kill "$PID" 2>/dev/null || true
+  echo "Error: CS16Arena did not bind a loopback HTTP port." >&2
+  exit 1
+fi
+
+echo "CS16Arena running (PID=$PID, loopback port=$PORT)"
+
+echo "[3/3] Probing served assets & MIME types..."
+python3 - <<PY
+import urllib.request, re
+
+port = $PORT
+with urllib.request.urlopen(f"http://127.0.0.1:{port}/index.html", timeout=5) as r:
+    assert r.status == 200
+    assert "text/html" in r.headers.get("Content-Type", "")
+    html = r.read().decode("utf-8")
+
+js_match = re.search(r'src="([^"]+\.js)"', html)
+css_match = re.search(r'href="([^"]+\.css)"', html)
+assert js_match and css_match, "Missing built JS/CSS assets in index.html"
+
+for asset, expected in [(js_match.group(1), "application/javascript"), (css_match.group(1), "text/css")]:
+    clean = asset.lstrip("./")
+    with urllib.request.urlopen(f"http://127.0.0.1:{port}/{clean}", timeout=5) as r:
+        assert r.status == 200
+        ct = r.headers.get("Content-Type", "")
+        assert expected in ct, f"Unexpected Content-Type for {clean}: {ct}"
+        print(f"OK {clean} -> {ct} ({len(r.read())} bytes)")
+
+# Verify /favicon.ico returns 204 instead of 404
+req = urllib.request.Request(f"http://127.0.0.1:{port}/favicon.ico")
+with urllib.request.urlopen(req, timeout=5) as r:
+    assert r.status in (200, 204), f"Unexpected favicon status {r.status}"
+    print(f"OK /favicon.ico -> {r.status}")
+PY
+
+kill "$PID" 2>/dev/null || true
+echo "macOS App smoke verification PASSED."
