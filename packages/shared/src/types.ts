@@ -44,11 +44,43 @@ export interface AABB {
   maxX: number;
   maxY: number;
   maxZ: number;
-  material?: 'sand' | 'sand_wall' | 'crate_wood' | 'crate_metal' | 'door_metal' | 'concrete' | 'brick';
+  material?:
+    | 'sand'
+    | 'sand_wall'
+    | 'crate_wood'
+    | 'crate_metal'
+    | 'door_metal'
+    | 'concrete'
+    | 'brick'
+    | 'arch_plaster'
+    | 'wood_door'
+    | 'slate_roof'
+    | 'carpet_sand';
   blocksBullets?: boolean;
   blocksMovement?: boolean;
   penetrable?: boolean;
   label?: string;
+}
+
+export interface DecorativeProp {
+  id: string;
+  kind:
+    | 'archway'
+    | 'palm_or_pole'
+    | 'car_wreck'
+    | 'barrel'
+    | 'awning'
+    | 'balcony'
+    | 'window_grille'
+    | 'lamp_post'
+    | 'sandbag'
+    | 'crate_stack_angle'
+    | 'dome_roof';
+  position: Vec3;
+  size: Vec3;
+  rotationY?: number;
+  color?: number;
+  material?: AABB['material'];
 }
 
 export interface BombSiteZone {
@@ -91,6 +123,7 @@ export interface MapDefinition {
   name: string;
   bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
   colliders: AABB[];
+  props?: DecorativeProp[];
   bombSites: BombSiteZone[];
   spawns: SpawnPoint[];
   waypoints: MapWaypoint[];
@@ -250,9 +283,12 @@ export type SoundEventType =
   | 'shoot_awp'
   | 'knife_slash'
   | 'reload'
+  | 'weapon_draw'
   | 'dryfire'
   | 'scope'
   | 'footstep_sand'
+  | 'footstep_stone'
+  | 'footstep_wood'
   | 'hit_flesh'
   | 'hit_headshot'
   | 'bomb_beep'
