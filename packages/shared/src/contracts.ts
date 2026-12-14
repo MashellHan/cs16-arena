@@ -77,6 +77,21 @@ export interface GameplayPort {
   getSmokeClouds(): SmokeCloud[];
 }
 
+export interface AssetPackManifest {
+  id: string;
+  name: string;
+  version: string;
+  baseUrl?: string;
+  textures?: Partial<Record<string, string>>;
+  sounds?: Partial<Record<string, string>>;
+  xash3dCompatible?: boolean;
+}
+
+export interface EngineAssetPackHook {
+  registerAssetPack(manifest: AssetPackManifest): Promise<void>;
+  getActiveAssetPack(): AssetPackManifest | null;
+}
+
 export interface HudPort {
   mount(container: HTMLElement): void;
   render(snapshot: MatchStateSnapshot, player: ActorState | undefined, nowSec: number): void;
