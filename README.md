@@ -1,8 +1,48 @@
 # CS 1.6 Arena
 
-A browser & native macOS first-person tactical shooter inspired by **Counter-Strike 1.6**, built with **TypeScript + Three.js + Web Audio** and packaged into a native **Swift + WKWebView macOS Desktop App (`CS 1.6 Arena.app`)** with zero external binary dependencies.
+A browser & native macOS first-person tactical shooter inspired by **Counter-Strike 1.6**, delivering **two playable Web experiences** (**V3 Classic GoldSrc WASM** at `http://127.0.0.1:4174` and **V2 Remaster Three.js** at `http://127.0.0.1:4173`) alongside a native **Swift + WKWebView macOS Desktop App (`CS 1.6 Arena.app`)** powered by V3 Classic WASM.
 
-## Features (V2 High-Fidelity Remaster)
+---
+
+## V3 Classic — Authentic CS 1.6 GoldSrc WASM (`apps/web-classic`, Port `4174`)
+
+Powered by **Xash3D-FWGS (`xash.wasm` + `libref_webgl2.wasm`)**, **`cs16-client` (`client_emscripten_wasm32.wasm`)**, and **`cs_emscripten_wasm32.wasm` (ReGameDLL + ZBot)** — running authentic CS 1.6 `.bsp` maps, original `.mdl` character & first-person V-Model weapons, original Buy Menu (`B`), radio commands (`Z`/`X`/`C`), and 5v5 ZBot tactical combat directly in the browser with zero backend required.
+
+### V3 Classic Screenshots (`de_dust2` + WebGL2 + ZBot 5v5)
+
+| Classic VGUI Launcher (25 Maps) | CT Spawn (`de_dust2`, USP `.45`, HUD & Radar) |
+| :---: | :---: |
+| ![Classic Launcher](docs/screenshots/classic-launcher.png) | ![Classic In-Game Spawn](docs/screenshots/classic-ingame.png) |
+
+| Classic Buy Menu (`B`) | First-Person V-Model (`de_dust2`) | Live Combat & Kill Feed |
+| :---: | :---: | :---: |
+| ![Classic Buy Menu](docs/screenshots/classic-buymenu.png) | ![Classic Viewmodel](docs/screenshots/classic-viewmodel.png) | ![Classic Combat](docs/screenshots/classic-combat.png) |
+
+### V3 Classic Asset Setup (`valve.zip`)
+
+> Proprietary Counter-Strike 1.6 / Half-Life assets are **never committed** to git (`.gitignore` excludes `game-assets/` and `*.zip`).
+
+1. **Fetch local original assets automatically** (macOS ARM64 `DepotDownloader` -> packs `apps/web-classic/public/game-assets/valve.zip`):
+   ```bash
+   # Anonymous Valve HLDS CS 1.6 dedicated server depot pull (free, no Steam login required):
+   bash scripts/fetch-cs16-assets.sh --anonymous-hlds
+
+   # Or pull from your own Steam account (includes client textures/models):
+   bash scripts/fetch-cs16-assets.sh --steam-user <STEAM_USERNAME>
+   ```
+   Or drag-and-drop your existing `valve.zip` / `cstrike` + `valve` folder directly into the Launcher (cached persistently in browser IndexedDB).
+2. **Launch V3 Classic (`http://127.0.0.1:4174`)**:
+   ```bash
+   # Build & serve preview at http://127.0.0.1:4174
+   bash scripts/start-web-classic.sh
+
+   # Or run Vite HMR dev server
+   pnpm dev:classic
+   ```
+
+---
+
+## Features (V2 Three.js Remaster, Port `4173`)
 
 - **1:1 `de_dust2`-Inspired Tactical Arena (`de_dust_arena`)**:
   - Full classic layout: **T Spawn Terrace & Steps**, **Mid & Iconic Penetrable Wooden Mid Doors (with sniper gap)**, **Mid Xbox & Catwalk (A Short)**, **A Long Doors / Long / Pit / Car**, **A Site Elevated Deck & Ramps**, **B Tunnels**, **B Site**, **CT Spawn**, arches, windows, parapets, palm trees, and baked-style shadows.
@@ -63,11 +103,15 @@ pnpm install
 ```
 
 ### 2. Run Web Client
-- **Development server** (HMR at `http://127.0.0.1:5173`):
+- **Production build & preview (V3 Classic GoldSrc WASM, `http://127.0.0.1:4174`)**:
+  ```bash
+  bash scripts/start-web-classic.sh
+  ```
+- **Development server (V2 Three.js Remaster, `http://127.0.0.1:5173`)**:
   ```bash
   pnpm dev
   ```
-- **Production build & preview** (served at `http://127.0.0.1:4173`):
+- **Production build & preview (V2 Three.js Remaster, `http://127.0.0.1:4173`)**:
   ```bash
   bash scripts/start-web.sh
   ```
@@ -112,7 +156,11 @@ pnpm install
 ```text
 cs16-arena/
 ├── packages/shared/       # Shared TypeScript types, weapon specs, economy rules, port & asset-pack contracts
-├── apps/web/              # Vite + Three.js engine, gameplay, AI, Web Audio, VGUI HUD & Vitest suite
+├── apps/web-classic/      # V3 Classic: Xash3D-FWGS + cs16-client + CSBot WASM runtime & VGUI Launcher
+│   ├── public/engine/     # Prebuilt Xash3D-FWGS, WebGL2/Soft renderers, cs16-client & ReGameDLL/CSBot WASM
+│   ├── src/engine/        # Virtual FS mounting, Pointer Lock bridge, chunked IndexedDB archive cache
+│   └── src/ui/            # Classic VGUI Launcher, 25-map mission catalog, floating console & keybinds
+├── apps/web/              # V2 Remaster: Vite + Three.js engine, gameplay, AI, Web Audio, VGUI HUD & Vitest suite
 │   ├── src/engine/        # Dust2 architecture, map decor, AABB/hitbox physics, PBR textures, viewmodel
 │   ├── src/gameplay/      # Match state machine, damage/spread math, bot AI navigation
 │   ├── src/audio/         # Procedural Web Audio synthesizer (weapons, C4, radio, footsteps)
@@ -120,11 +168,14 @@ cs16-arena/
 │   └── tests/             # Vitest automated unit tests
 ├── apps/macos/            # Native Swift + WKWebView wrapper & loopback HTTP server
 ├── scripts/
-│   ├── start-web.sh       # Build & launch Web preview server
-│   ├── build-mac.sh       # Build Web bundle, generate AppIcon.icns, compile & sign .app
-│   ├── verify-mac.sh      # Codesign & loopback HTTP verification for CS 1.6 Arena.app
-│   └── verify-v2.mjs      # Headless Chromium WebGL multi-scene screenshot & zero-error check
-└── docs/screenshots/      # Real runtime verification screenshots
+│   ├── fetch-cs16-assets.sh   # Pull & pack local GoldSrc valve.zip via DepotDownloader (gitignored)
+│   ├── start-web-classic.sh   # Build & launch V3 Classic at http://127.0.0.1:4174
+│   ├── verify-web-classic.mjs # Headless Chromium WebGL2 E2E test & 5-scene classic screenshot check
+│   ├── start-web.sh           # Build & launch V2 Remaster Web preview server (port 4173)
+│   ├── build-mac.sh           # Build bundle, generate AppIcon.icns, compile & sign .app
+│   ├── verify-mac.sh          # Codesign & loopback HTTP verification for CS 1.6 Arena.app
+│   └── verify-v2.mjs          # Headless Chromium WebGL multi-scene screenshot & zero-error check
+└── docs/screenshots/      # Real runtime verification screenshots (classic-*.png, web-*.png, mac-app.png)
 ```
 
 ---
@@ -134,12 +185,13 @@ cs16-arena/
 Run the full validation suite:
 
 ```bash
-pnpm typecheck && pnpm test && pnpm build && bash scripts/build-mac.sh
+pnpm typecheck && pnpm build && pnpm build:classic && pnpm test
 ```
 
 Latest verified checks:
-- `pnpm typecheck` — `@cs16/shared` and `@cs16/web` TypeScript type-check passed (`tsc --noEmit`).
+- `pnpm typecheck` — `@cs16/shared`, `@cs16/web`, and `@cs16/web-classic` TypeScript type-check passed (`tsc --noEmit`).
 - `pnpm test` — **6 Vitest suites, 26 tests passed** (weapon specs, V2 viewmodels & `de_dust2` architecture, damage/armor/headshot math, economy & loss-streak escalation, AABB collision/raycast/smoke LOS, waypoint connectivity, C4 plant/defuse/explosion lifecycle, Bot AI sight & navigation).
-- `pnpm build` — Vite production bundle built cleanly to `apps/web/dist`.
+- `pnpm build && pnpm build:classic` — Vite production bundles built cleanly to `apps/web/dist` and `apps/web-classic/dist`.
+- `node scripts/verify-web-classic.mjs` — Headless Chromium WebGL2 E2E verification on `apps/web-classic/dist` (isolated QA port `4189`) verified 25 maps in Launcher, `de_dust2` + ZBot 5v5 boot, CT spawn holding USP `.45`, Buy Menu (`B`), first-person V-Model movement, and live fire/kill feed with `0` console errors, `0` page errors, and `0` HTTP errors.
 - `bash scripts/build-mac.sh` & `bash scripts/verify-mac.sh` — Compiled, ad-hoc signed (`codesign --verify --deep --strict`), launched `dist/CS 1.6 Arena.app`, and verified loopback `127.0.0.1` asset serving with zero errors.
-- `node scripts/verify-v2.mjs` — Verified all 10 WebGL scenes (Lobby, Gameplay, Buy Menu, Scoreboard, Pause, Bot Combat, M4A1, AK-47, AWP, AWP Scope) with `0` console errors, `0` page errors, and `0` HTTP errors.
+- `node scripts/verify-v2.mjs` — Verified all 10 V2 WebGL scenes with `0` console errors, `0` page errors, and `0` HTTP errors.
