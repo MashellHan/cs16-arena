@@ -1,0 +1,66 @@
+import { describe, it, expect } from 'vitest';
+import {
+  classifyMap,
+  groupMapsByMission,
+  pickDefaultMap,
+} from '../../web-classic/src/ui/mapCatalog';
+import {
+  normalizeGameAssetPath,
+  collectMapsAndMeta,
+} from '../../web-classic/src/engine/xashBootstrap';
+
+describe('web-classic offline asset path & map catalog regression suite', () => {
+  it('normalizes valid cstrike/valve paths and filters unsafe or bloat entries', () => {
+    expect(normalizeGameAssetPath('cstrike/maps/de_dust2.bsp')).toBe('cstrike/maps/de_dust2.bsp');
+    expect(normalizeGameAssetPath('/prefix/valve/halflife.wad')).toBe('valve/halflife.wad');
+    expect(normalizeGameAssetPath('C:\\Games\\CS16\\cstrike\\models\\v_ak47.mdl')).toBe(
+      'cstrike/models/v_ak47.mdl'
+    );
+
+    // Path traversal, executables, engine extras.pk3 overwrite, and unused HL1 SP bloat must be rejected
+    expect(normalizeGameAssetPath('cstrike/../secret.txt')).toBeNull();
+    expect(normalizeGameAssetPath('cstrike/hl.exe')).toBeNull();
+    expect(normalizeGameAssetPath('cstrike/dlls/mp.dll')).toBeNull();
+    expect(normalizeGameAssetPath('cstrike/extras.pk3')).toBeNull();
+    expect(normalizeGameAssetPath('valve/sound/scientist/hello.wav')).toBeNull();
+    expect(normalizeGameAssetPath('valve/maps/c1a0.bsp')).toBeNull();
+    expect(normalizeGameAssetPath('random/readme.txt')).toBeNull();
+  });
+
+  it('collects map metadata from in-memory map files without proprietary assets', () => {
+    const dummy = new Uint8Array([1, 2, 3]);
+    const files = new Map<string, Uint8Array>([
+      ['valve/halflife.wad', dummy],
+      ['cstrike/maps/cs_italy.bsp', dummy],
+      ['cstrike/maps/de_dust2.bsp', dummy],
+      ['cstrike/maps/de_inferno.bsp', dummy],
+      ['cstrike/maps/nested/ignored.bsp', dummy],
+    ]);
+
+    const meta = collectMapsAndMeta(files, 'synthetic.zip', 1024);
+    expect(meta.sourceName).toBe('synthetic.zip');
+    expect(meta.byteLength).toBe(1024);
+    expect(meta.fileCount).toBe(5);
+    expect(meta.hasCstrike).toBe(true);
+    expect(meta.hasValve).toBe(true);
+    expect(meta.hasDust2).toBe(true);
+    // de_dust2 always sorted first, followed alphabetically
+    expect(meta.maps).toEqual(['de_dust2', 'cs_italy', 'de_inferno']);
+  });
+
+  it('classifies, groups, and selects default CS 1.6 mission maps accurately', () => {
+    expect(classifyMap('de_dust2').category).toBe('de');
+    expect(classifyMap('cs_office').category).toBe('cs');
+    expect(classifyMap('as_oilrig').category).toBe('as');
+    expect(classifyMap('aim_map').category).toBe('other');
+
+    const groups = groupMapsByMission(['cs_italy', 'de_inferno', 'de_dust2', 'as_oilrig', 'de_dust2']);
+    expect(groups.map((g) => g.id)).toEqual(['de', 'cs', 'as']);
+    expect(groups[0].maps).toEqual(['de_dust2', 'de_inferno']);
+
+    expect(pickDefaultMap(['cs_italy', 'de_inferno', 'de_dust2'])).toBe('de_dust2');
+    expect(pickDefaultMap(['cs_italy', 'de_nuke'])).toBe('de_nuke');
+    expect(pickDefaultMap(['cs_italy'])).toBe('cs_italy');
+    expect(pickDefaultMap([])).toBe('de_dust2');
+  });
+});
