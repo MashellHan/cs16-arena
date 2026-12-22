@@ -88,7 +88,7 @@ function resolveUrl(relPath: string, baseUrl?: string): string {
   return new URL(clean, normalizeBaseUrl(baseUrl)).href;
 }
 
-function normalizeGameAssetPath(rawPath: string): string | null {
+export function normalizeGameAssetPath(rawPath: string): string | null {
   const slash = rawPath.replace(/\\/g, '/').replace(/^\/+/, '');
   if (!slash || slash.endsWith('/')) return null;
 
@@ -135,7 +135,7 @@ function normalizeGameAssetPath(rawPath: string): string | null {
   return rel;
 }
 
-function collectMapsAndMeta(
+export function collectMapsAndMeta(
   files: Map<string, Uint8Array>,
   sourceName: string,
   byteLength: number

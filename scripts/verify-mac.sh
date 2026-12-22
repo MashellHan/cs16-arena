@@ -14,19 +14,51 @@ echo "[1/3] Verifying code signature..."
 codesign --verify --deep --strict "$APP_BUNDLE"
 
 echo "[2/3] Launching CS 1.6 Arena.app and verifying loopback HTTP server..."
-open -n "$APP_BUNDLE"
-sleep 2.5
+EXISTING_PIDS="$(pgrep -x CS16Arena || true)"
+LAUNCHED_PID=""
+cleanup() {
+  if [[ -n "${LAUNCHED_PID:-}" ]]; then
+    kill "$LAUNCHED_PID" 2>/dev/null || true
+    for _ in $(seq 1 10); do
+      if ! kill -0 "$LAUNCHED_PID" 2>/dev/null; then
+        break
+      fi
+      sleep 0.2
+    done
+    kill -9 "$LAUNCHED_PID" 2>/dev/null || true
+  fi
+}
+trap cleanup EXIT INT TERM
 
-PID="$(pgrep -x CS16Arena | head -n 1 || true)"
+open -n "$APP_BUNDLE"
+
+# Wait up to 8s for the newly launched CS16Arena process to appear and bind its loopback port
+PID=""
+PORT=""
+for _ in $(seq 1 16); do
+  CURRENT_PIDS="$(pgrep -x CS16Arena || true)"
+  for candidate in $CURRENT_PIDS; do
+    if ! grep -qx "$candidate" <<<"$EXISTING_PIDS"; then
+      PID="$candidate"
+      break
+    fi
+  done
+  if [[ -n "$PID" ]]; then
+    LAUNCHED_PID="$PID"
+    PORT="$(lsof -Pan -p "$PID" -iTCP -sTCP:LISTEN 2>/dev/null | sed -n 's/.*127\.0\.0\.1:\([0-9]*\).*/\1/p' | head -n 1 || true)"
+    if [[ -n "$PORT" ]]; then
+      break
+    fi
+  fi
+  sleep 0.5
+done
+
 if [[ -z "$PID" ]]; then
   echo "Error: CS16Arena process failed to stay alive." >&2
   exit 1
 fi
-
-PORT="$(lsof -Pan -p "$PID" -iTCP -sTCP:LISTEN 2>/dev/null | sed -n 's/.*127\.0\.0\.1:\([0-9]*\).*/\1/p' | head -n 1 || true)"
 if [[ -z "$PORT" ]]; then
-  kill "$PID" 2>/dev/null || true
-  echo "Error: CS16Arena did not bind a loopback HTTP port." >&2
+  echo "Error: CS16Arena (PID=$PID) did not bind a loopback HTTP port within timeout." >&2
   exit 1
 fi
 
@@ -61,5 +93,4 @@ with urllib.request.urlopen(req, timeout=5) as r:
     print(f"OK /favicon.ico -> {r.status}")
 PY
 
-kill "$PID" 2>/dev/null || true
 echo "macOS App smoke verification PASSED."
