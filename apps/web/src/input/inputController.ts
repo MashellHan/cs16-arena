@@ -44,6 +44,7 @@ export class InputController {
     window.addEventListener('wheel', this.onWheel, { passive: true });
     window.addEventListener('contextmenu', this.onContextMenu);
     window.addEventListener('blur', this.onWindowBlur);
+    document.addEventListener('visibilitychange', this.onVisibilityChange);
     document.addEventListener('pointerlockchange', this.onPointerLockChange);
     document.addEventListener('webkitpointerlockchange', this.onPointerLockChange);
     document.addEventListener('pointerlockerror', this.onPointerLockError);
@@ -52,9 +53,11 @@ export class InputController {
   setMenuOpen(open: boolean): void {
     this.menuOpen = open;
     if (open) {
+      this.keys.clear();
       this.mouseFire = false;
       this.mouseAltFire = false;
       this.reloadQueued = false;
+      this.wheelAccum = 0;
     }
   }
 
@@ -258,7 +261,14 @@ export class InputController {
     this.mouseFire = false;
     this.mouseAltFire = false;
     this.reloadQueued = false;
+    this.wheelAccum = 0;
     this.callbacks.onScoreboardChange(false);
+  };
+
+  private onVisibilityChange = (): void => {
+    if (document.visibilityState === 'hidden') {
+      this.onWindowBlur();
+    }
   };
 
   private onPointerLockChange = (): void => {
@@ -268,8 +278,12 @@ export class InputController {
       this.lockWarmupEvents = 2;
     }
     if (!locked) {
+      this.keys.clear();
       this.mouseFire = false;
       this.mouseAltFire = false;
+      this.reloadQueued = false;
+      this.wheelAccum = 0;
+      this.callbacks.onScoreboardChange(false);
     }
     this.pointerLocked = locked;
   };
@@ -287,6 +301,7 @@ export class InputController {
     window.removeEventListener('wheel', this.onWheel);
     window.removeEventListener('contextmenu', this.onContextMenu);
     window.removeEventListener('blur', this.onWindowBlur);
+    document.removeEventListener('visibilitychange', this.onVisibilityChange);
     document.removeEventListener('pointerlockchange', this.onPointerLockChange);
     document.removeEventListener('webkitpointerlockchange', this.onPointerLockChange);
     document.removeEventListener('pointerlockerror', this.onPointerLockError);

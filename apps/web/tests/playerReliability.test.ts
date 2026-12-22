@@ -1,0 +1,168 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { InputController } from '../src/input/inputController';
+import { SynthAudioEngine } from '../src/audio/soundEngine';
+
+class FakeEventTarget {
+  private listeners = new Map<string, Set<(ev: any) => void>>();
+
+  addEventListener(type: string, cb: (ev: any) => void): void {
+    let set = this.listeners.get(type);
+    if (!set) {
+      set = new Set();
+      this.listeners.set(type, set);
+    }
+    set.add(cb);
+  }
+
+  removeEventListener(type: string, cb: (ev: any) => void): void {
+    this.listeners.get(type)?.delete(cb);
+  }
+
+  dispatch(type: string, ev: any = {}): void {
+    for (const cb of this.listeners.get(type) ?? []) {
+      cb(ev);
+    }
+  }
+}
+
+describe('InputController player reliability (focus/visibility/pointer-lock)', () => {
+  const origWindow = (globalThis as any).window;
+  const origDocument = (globalThis as any).document;
+  const origHTMLElement = (globalThis as any).HTMLElement;
+
+  let fakeWindow: FakeEventTarget;
+  let fakeDocument: FakeEventTarget & {
+    pointerLockElement: any;
+    visibilityState: string;
+    exitPointerLock: ReturnType<typeof vi.fn>;
+  };
+  let fakeCanvas: any;
+
+  beforeEach(() => {
+    fakeWindow = new FakeEventTarget();
+    fakeDocument = Object.assign(new FakeEventTarget(), {
+      pointerLockElement: null as any,
+      visibilityState: 'visible',
+      exitPointerLock: vi.fn(),
+    });
+    fakeCanvas = {
+      requestPointerLock: vi.fn(),
+    };
+    (globalThis as any).window = fakeWindow;
+    (globalThis as any).document = fakeDocument;
+    (globalThis as any).HTMLElement = class FakeHTMLElement {};
+  });
+
+  afterEach(() => {
+    (globalThis as any).window = origWindow;
+    (globalThis as any).document = origDocument;
+    (globalThis as any).HTMLElement = origHTMLElement;
+  });
+
+  it('releases sticky movement/fire keys when pointer lock drops, menu opens, or tab hides', () => {
+    const onScoreboardChange = vi.fn();
+    const ctrl = new InputController(fakeCanvas as HTMLCanvasElement, {
+      onSelectSlot: vi.fn(),
+      onQuickSwitch: vi.fn(),
+      onCycleSlot: vi.fn(),
+      onToggleBuyMenu: vi.fn(),
+      onScoreboardChange,
+      onTogglePauseMenu: vi.fn(),
+      onUnlockAudio: vi.fn(),
+    });
+
+    ctrl.setMenuOpen(false);
+    fakeDocument.pointerLockElement = fakeCanvas;
+    fakeDocument.dispatch('pointerlockchange');
+    expect(ctrl.isPointerLocked()).toBe(true);
+
+    // Hold W + Left Mouse
+    fakeWindow.dispatch('keydown', { code: 'KeyW', preventDefault: vi.fn(), target: null });
+    fakeWindow.dispatch('mousedown', { button: 0, target: fakeCanvas, preventDefault: vi.fn() });
+    let state = ctrl.getInputState();
+    expect(state.forward).toBe(1);
+    expect(state.fire).toBe(true);
+
+    // Pointer lock drops (e.g. Esc) -> keys & fire must be cleared
+    fakeDocument.pointerLockElement = null;
+    fakeDocument.dispatch('pointerlockchange');
+    state = ctrl.getInputState();
+    expect(ctrl.isPointerLocked()).toBe(false);
+    expect(state.forward).toBe(0);
+    expect(state.fire).toBe(false);
+
+    // Hold D then open menu -> closing menu must NOT leave D stuck
+    fakeWindow.dispatch('keydown', { code: 'KeyD', preventDefault: vi.fn(), target: null });
+    expect(ctrl.getInputState().strafe).toBe(1);
+    ctrl.setMenuOpen(true);
+    ctrl.setMenuOpen(false);
+    expect(ctrl.getInputState().strafe).toBe(0);
+
+    // Hold W then hide tab (visibilitychange = hidden) -> W must be cleared
+    fakeWindow.dispatch('keydown', { code: 'KeyW', preventDefault: vi.fn(), target: null });
+    expect(ctrl.getInputState().forward).toBe(1);
+    fakeDocument.visibilityState = 'hidden';
+    fakeDocument.dispatch('visibilitychange');
+    expect(ctrl.getInputState().forward).toBe(0);
+    expect(onScoreboardChange).toHaveBeenCalledWith(false);
+
+    ctrl.dispose();
+  });
+});
+
+describe('SynthAudioEngine unlock & mute reliability', () => {
+  const origWindow = (globalThis as any).window;
+
+  afterEach(() => {
+    (globalThis as any).window = origWindow;
+  });
+
+  it('recovers from suspended/interrupted resume rejection and respects mute toggle', async () => {
+    const resumeMock = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('NotAllowedError'))
+      .mockResolvedValueOnce(undefined);
+
+    const gainNode = {
+      gain: { value: 0 },
+      connect: vi.fn(),
+    };
+
+    const fakeCtx = {
+      state: 'interrupted',
+      sampleRate: 8000,
+      destination: {},
+      currentTime: 0,
+      createGain: vi.fn(() => gainNode),
+      createBuffer: vi.fn(() => ({ getChannelData: () => new Float32Array(16000) })),
+      resume: resumeMock,
+      close: vi.fn(),
+    };
+
+    (globalThis as any).window = {
+      AudioContext: vi.fn(() => fakeCtx),
+    };
+
+    const audio = new SynthAudioEngine();
+
+    // First unlock rejects (autoplay blocked) -> must not throw unhandled rejection
+    await expect(audio.unlock()).resolves.toBeUndefined();
+    expect(resumeMock).toHaveBeenCalledTimes(1);
+
+    // Muting sets master gain to 0; unmuting restores configured volume
+    audio.setMasterVolume(0.5);
+    expect(gainNode.gain.value).toBe(0.5);
+    audio.setMuted(true);
+    expect(audio.isMuted()).toBe(true);
+    expect(gainNode.gain.value).toBe(0);
+    audio.setMuted(false);
+    expect(audio.isMuted()).toBe(false);
+    expect(gainNode.gain.value).toBe(0.5);
+
+    // Second unlock succeeds cleanly
+    await expect(audio.unlock()).resolves.toBeUndefined();
+    expect(resumeMock).toHaveBeenCalledTimes(2);
+
+    audio.dispose();
+  });
+});

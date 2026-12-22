@@ -1118,6 +1118,8 @@ export class XashClassicEngine implements ClassicEnginePort {
         this.exec('+mlook');
         this.exec('m_rawinput 1');
         this.exec('m_ignore 0');
+      } else if (!locked && this.isRunning()) {
+        this.releaseStickyInputs();
       }
     };
 
@@ -1125,6 +1127,23 @@ export class XashClassicEngine implements ClassicEnginePort {
       const doc = document as Document & { webkitPointerLockElement?: Element | null };
       const lockedEl = document.pointerLockElement ?? doc.webkitPointerLockElement;
       applyRelativeMouseMode(lockedEl === canvas);
+    };
+
+    const onPointerLockError = (): void => {
+      applyRelativeMouseMode(false);
+    };
+
+    const onWindowBlur = (): void => {
+      if (this.pointerLocked) {
+        this.exitPointerLock();
+      }
+      applyRelativeMouseMode(false);
+    };
+
+    const onVisibilityChange = (): void => {
+      if (document.visibilityState === 'hidden') {
+        onWindowBlur();
+      }
     };
 
     const onCanvasClick = (): void => {
@@ -1151,6 +1170,9 @@ export class XashClassicEngine implements ClassicEnginePort {
 
     document.addEventListener('pointerlockchange', onPointerLockChange);
     document.addEventListener('webkitpointerlockchange', onPointerLockChange);
+    document.addEventListener('pointerlockerror', onPointerLockError);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('blur', onWindowBlur);
     canvas.addEventListener('click', onCanvasClick);
     window.addEventListener('keydown', onKeyDown);
     canvas.addEventListener('contextmenu', onContextMenu);
@@ -1158,10 +1180,20 @@ export class XashClassicEngine implements ClassicEnginePort {
     this.cleanupListeners.push(() => {
       document.removeEventListener('pointerlockchange', onPointerLockChange);
       document.removeEventListener('webkitpointerlockchange', onPointerLockChange);
+      document.removeEventListener('pointerlockerror', onPointerLockError);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('blur', onWindowBlur);
       canvas.removeEventListener('click', onCanvasClick);
       window.removeEventListener('keydown', onKeyDown);
       canvas.removeEventListener('contextmenu', onContextMenu);
     });
+  }
+
+  private releaseStickyInputs(): void {
+    // Release any held movement/fire/use actions when focus or pointer lock is lost
+    this.exec(
+      '-forward; -back; -moveleft; -moveright; -attack; -attack2; -jump; -duck; -speed; -use; -showscores'
+    );
   }
 
   requestPointerLock(): void {
@@ -1211,12 +1243,12 @@ export class XashClassicEngine implements ClassicEnginePort {
   unlockAudio(): void {
     const emMod = this.xash?.em?.Module as Record<string, unknown> | undefined;
     const alCtx = (emMod?.AL as { currentCtx?: { audioCtx?: AudioContext } } | undefined)?.currentCtx?.audioCtx;
-    if (alCtx && alCtx.state === 'suspended') {
-      void alCtx.resume();
+    if (alCtx && (alCtx.state === 'suspended' || (alCtx.state as string) === 'interrupted')) {
+      void alCtx.resume().catch(() => {});
     }
     const sdlAudio = (emMod?.SDL2 as { audioContext?: AudioContext } | undefined)?.audioContext;
-    if (sdlAudio && sdlAudio.state === 'suspended') {
-      void sdlAudio.resume();
+    if (sdlAudio && (sdlAudio.state === 'suspended' || (sdlAudio.state as string) === 'interrupted')) {
+      void sdlAudio.resume().catch(() => {});
     }
   }
 
