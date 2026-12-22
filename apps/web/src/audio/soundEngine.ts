@@ -6,22 +6,27 @@ export class SynthAudioEngine implements AudioPort {
   private whiteNoiseBuffer: AudioBuffer | null = null;
   private brownNoiseBuffer: AudioBuffer | null = null;
   private volume = 0.68;
+  private muted = false;
   private lastRadioAt = 0;
 
   async unlock(): Promise<void> {
-    if (!this.ctx) {
-      const AudioCtx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      if (!AudioCtx) return;
-      this.ctx = new AudioCtx();
-      this.masterGain = this.ctx.createGain();
-      this.masterGain.gain.value = this.volume;
-      this.masterGain.connect(this.ctx.destination);
-      this.buildNoiseBuffers();
-    }
-    if (this.ctx.state === 'suspended') {
-      await this.ctx.resume();
+    try {
+      if (!this.ctx) {
+        const AudioCtx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+        if (!AudioCtx) return;
+        this.ctx = new AudioCtx();
+        this.masterGain = this.ctx.createGain();
+        this.masterGain.gain.value = this.muted ? 0 : this.volume;
+        this.masterGain.connect(this.ctx.destination);
+        this.buildNoiseBuffers();
+      }
+      if (this.ctx.state === 'suspended' || (this.ctx.state as string) === 'interrupted') {
+        await this.ctx.resume();
+      }
+    } catch {
+      // Ignore autoplay policy or interrupted audio resume failures until next user gesture
     }
   }
 
@@ -51,11 +56,32 @@ export class SynthAudioEngine implements AudioPort {
   setMasterVolume(volume: number): void {
     this.volume = Math.max(0, Math.min(1, volume));
     if (this.masterGain) {
-      this.masterGain.gain.value = this.volume;
+      this.masterGain.gain.value = this.muted ? 0 : this.volume;
     }
   }
 
+  setMuted(muted: boolean): void {
+    this.muted = muted;
+    if (this.masterGain) {
+      this.masterGain.gain.value = this.muted ? 0 : this.volume;
+    }
+    if (this.muted) {
+      try {
+        if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+          window.speechSynthesis.cancel();
+        }
+      } catch {
+        // Ignore
+      }
+    }
+  }
+
+  isMuted(): boolean {
+    return this.muted;
+  }
+
   play(event: SoundEvent, listenerPos?: Vec3, listenerYaw?: number): void {
+    if (this.muted || this.volume <= 0) return;
     if (!this.ctx || !this.masterGain || this.ctx.state !== 'running') return;
 
     const spatial = this.computeSpatial(event, listenerPos, listenerYaw);

@@ -132,6 +132,7 @@ export function mountClassicApp(root: HTMLElement, engine: ClassicEnginePort): (
     consoleOpen: false,
     keybindsOpen: false,
   };
+  let lastErrorMessage: string | null = null;
 
   const logs: string[] = [];
 
@@ -506,6 +507,19 @@ export function mountClassicApp(root: HTMLElement, engine: ClassicEnginePort): (
     const hasReady = Boolean(state.assetsMeta) || state.localArchiveReady;
     startBtn.disabled = state.isBusy || !hasReady;
 
+    if (lastErrorMessage && !state.isBusy) {
+      headerDot.className = 'status-dot error';
+      headerText.textContent = lastErrorMessage;
+      assetBanner.className = 'asset-status-banner error';
+      assetBannerTitle.textContent = '资产/引擎启动失败（可重试或重新导入）';
+      assetBannerMeta.textContent = lastErrorMessage;
+      preloadBtn.style.display = state.localArchiveReady && !state.assetsMeta ? 'inline-block' : 'none';
+      clearCacheBtn.style.display = state.assetsMeta ? 'inline-block' : 'none';
+      scriptGuide.style.display = hasReady ? 'none' : 'block';
+      startBtn.textContent = hasReady ? '重试启动' : '请先导入资产';
+      return;
+    }
+
     if (state.assetsMeta) {
       headerDot.className = 'status-dot ready';
       headerText.textContent = `资产已就绪 (${state.assetsMeta.sourceName})`;
@@ -575,15 +589,19 @@ export function mountClassicApp(root: HTMLElement, engine: ClassicEnginePort): (
     }
 
     if (ev.stage === 'error') {
+      lastErrorMessage = ev.message;
       headerDot.className = 'status-dot error';
       headerText.textContent = ev.message;
       assetBanner.className = 'asset-status-banner error';
-      assetBannerTitle.textContent = '资产/引擎错误';
+      assetBannerTitle.textContent = '资产/引擎启动失败（可重试或重新导入）';
       assetBannerMeta.textContent = ev.message;
+    } else if (ev.stage === 'running') {
+      lastErrorMessage = null;
     }
   }
 
   async function detectAssets(): Promise<void> {
+    lastErrorMessage = null;
     state.isBusy = true;
     renderAssetStatus();
     try {
@@ -609,6 +627,7 @@ export function mountClassicApp(root: HTMLElement, engine: ClassicEnginePort): (
   }
 
   async function loadFromLocalArchive(): Promise<ClassicAssetMeta | null> {
+    lastErrorMessage = null;
     state.isBusy = true;
     renderAssetStatus();
     try {
@@ -631,6 +650,7 @@ export function mountClassicApp(root: HTMLElement, engine: ClassicEnginePort): (
 
   async function handleStart(): Promise<void> {
     if (state.isBusy) return;
+    lastErrorMessage = null;
     engine.unlockAudio();
     state.isBusy = true;
     renderAssetStatus();
@@ -670,6 +690,7 @@ export function mountClassicApp(root: HTMLElement, engine: ClassicEnginePort): (
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       appendLog(`[Launcher] Boot failed: ${msg}`);
+      engine.destroy();
       state.isRunning = false;
       state.consoleOpen = true;
       renderViewState();
@@ -706,6 +727,7 @@ export function mountClassicApp(root: HTMLElement, engine: ClassicEnginePort): (
     const file = zipInput.files?.[0];
     if (!file) return;
     void (async () => {
+      lastErrorMessage = null;
       state.isBusy = true;
       renderAssetStatus();
       try {
@@ -731,6 +753,7 @@ export function mountClassicApp(root: HTMLElement, engine: ClassicEnginePort): (
     const files = dirInput.files;
     if (!files || files.length === 0) return;
     void (async () => {
+      lastErrorMessage = null;
       state.isBusy = true;
       renderAssetStatus();
       try {
@@ -764,6 +787,7 @@ export function mountClassicApp(root: HTMLElement, engine: ClassicEnginePort): (
     dropZone.classList.remove('dragover');
     if (!e.dataTransfer) return;
     void (async () => {
+      lastErrorMessage = null;
       state.isBusy = true;
       renderAssetStatus();
       try {
@@ -997,6 +1021,7 @@ export function mountClassicApp(root: HTMLElement, engine: ClassicEnginePort): (
 
   window.addEventListener('keydown', onKeyDown);
   document.addEventListener('pointerlockchange', onPointerLockChange);
+  document.addEventListener('webkitpointerlockchange', onPointerLockChange);
 
   // Initial render & auto-detection
   renderMapGroups();
@@ -1009,6 +1034,7 @@ export function mountClassicApp(root: HTMLElement, engine: ClassicEnginePort): (
     unsubLog();
     window.removeEventListener('keydown', onKeyDown);
     document.removeEventListener('pointerlockchange', onPointerLockChange);
+    document.removeEventListener('webkitpointerlockchange', onPointerLockChange);
     dropZone.removeEventListener('dragover', onDragOver);
     dropZone.removeEventListener('dragleave', onDragLeave);
     dropZone.removeEventListener('drop', onDrop);
