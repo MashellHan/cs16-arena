@@ -350,7 +350,7 @@ export function mountClassicApp(root: HTMLElement, engine: ClassicEnginePort): (
       </section>
 
       <!-- ==================== FLOATING CONSOLE DRAWER ==================== -->
-      <aside class="vgui-window floating-drawer" id="console-drawer">
+      <aside class="vgui-window floating-drawer" id="console-drawer" role="dialog" aria-label="Xash3D Console Logs">
         <div class="vgui-titlebar">
           <span>XASH3D / YAPB CONSOLE LOGS</span>
           <button class="vgui-btn sm" id="btn-close-console">关闭</button>
@@ -365,7 +365,7 @@ export function mountClassicApp(root: HTMLElement, engine: ClassicEnginePort): (
       </aside>
 
       <!-- ==================== FLOATING KEYBINDS DRAWER ==================== -->
-      <aside class="vgui-window floating-drawer" id="keybinds-drawer">
+      <aside class="vgui-window floating-drawer" id="keybinds-drawer" role="dialog" aria-label="CS 1.6 Keybinds">
         <div class="vgui-titlebar">
           <span>CS 1.6 经典操作速查</span>
           <button class="vgui-btn sm" id="btn-close-keybinds">关闭</button>
@@ -1015,6 +1015,13 @@ export function mountClassicApp(root: HTMLElement, engine: ClassicEnginePort): (
     if (e.code === 'F8' && state.isRunning) {
       e.preventDefault();
       toggleCollapse();
+      return;
+    }
+    if (e.code === 'Escape' && (state.consoleOpen || state.keybindsOpen)) {
+      e.preventDefault();
+      state.consoleOpen = false;
+      state.keybindsOpen = false;
+      renderViewState();
     }
   };
   const onPointerLockChange = () => updatePointerLockUi();

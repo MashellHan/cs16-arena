@@ -748,6 +748,10 @@ export class XashClassicEngine implements ClassicEnginePort {
       }
     }
 
+    if (!this.assets || this.assets.files.size === 0) {
+      throw new Error('原版 CS 1.6 资产未就绪或已失效，请重新导入 valve.zip 或运行 fetch-cs16-assets.sh');
+    }
+
     this.emitStatus({ stage: 'initializing', message: '加载 Xash3D-FWGS & CS 1.6 WASM 引擎...' });
 
     const urls = {
@@ -784,7 +788,7 @@ export class XashClassicEngine implements ClassicEnginePort {
       '+mlook',
       '+gl_vsync', '0',
       '+fps_max', '120',
-      '+name', playerName,
+      '+name', this.sanitizeConsoleArg(playerName, 'Player'),
     ];
 
     this.wasmExports = null;
@@ -926,7 +930,7 @@ export class XashClassicEngine implements ClassicEnginePort {
     this.exec('m_rawinput 1');
     this.exec('+mlook');
     this.exec('hostname "CS 1.6 Arena Classic"');
-    this.exec(`map ${cfg.map}`);
+    this.exec(`map ${this.sanitizeMapName(cfg.map)}`);
 
     // Wait for server activation & player spawn with a real JS deadline fallback
     if (!this.enteredGameSeen) {
@@ -1261,12 +1265,23 @@ export class XashClassicEngine implements ClassicEnginePort {
     }
   }
 
+  private sanitizeConsoleArg(raw: string, fallback: string): string {
+    const cleaned = raw.replace(/[;"\r\n]+/g, ' ').trim();
+    return cleaned || fallback;
+  }
+
+  private sanitizeMapName(raw: string): string {
+    const cleaned = raw.replace(/[^a-zA-Z0-9_.-]/g, '');
+    return cleaned || 'de_dust2';
+  }
+
   changeMap(mapName: string): void {
-    this.currentMap = mapName;
+    const safeMap = this.sanitizeMapName(mapName);
+    this.currentMap = safeMap;
     this.exec('deathmatch 1');
     this.exec('maxplayers 16');
     this.exec('sv_lan 1');
-    this.exec(`changelevel ${mapName}`);
+    this.exec(`changelevel ${safeMap}`);
   }
 
   setBotQuota(quota: number): void {
