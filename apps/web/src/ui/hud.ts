@@ -508,7 +508,7 @@ export class GameHud implements HudPort {
         </div>
 
         <!-- Classic 3-Column VGUI Buy Menu -->
-        <div id="cs-buy-menu" class="cs-vgui-panel">
+        <div id="cs-buy-menu" class="cs-vgui-panel" role="dialog" aria-modal="true" aria-label="Buy Equipment">
           <div class="cs-vgui-titlebar">
             <span>BUY EQUIPMENT — VGUI MENU</span>
             <span id="buy-money" style="color:#6cd65c;font-size:13px;">$800</span>
@@ -541,7 +541,7 @@ export class GameHud implements HudPort {
         </div>
 
         <!-- Pause Menu -->
-        <div id="cs-pause-menu" class="cs-vgui-panel">
+        <div id="cs-pause-menu" class="cs-vgui-panel" role="dialog" aria-modal="true" aria-label="Game Paused">
           <div class="cs-vgui-titlebar">
             <span>GAME PAUSED</span>
             <span>CS 1.6 ARENA</span>
@@ -578,7 +578,7 @@ export class GameHud implements HudPort {
         </div>
 
         <!-- Match End -->
-        <div id="cs-match-end" class="cs-vgui-panel">
+        <div id="cs-match-end" class="cs-vgui-panel" role="dialog" aria-modal="true" aria-label="Match Over">
           <div class="cs-vgui-titlebar">
             <span id="me-title">MATCH OVER</span>
             <span>FINAL RESULTS</span>
@@ -725,19 +725,28 @@ export class GameHud implements HudPort {
     if (!snap) return;
 
     if (snap.phase === 'LOBBY') {
-      if (e.code === 'Digit1') {
+      if (e.code === 'Digit1' || e.code === 'Numpad1') {
         this.callbacks.onStartMatch('CT', this.lobbyDiff, this.lobbyBots);
-      } else if (e.code === 'Digit2') {
+      } else if (e.code === 'Digit2' || e.code === 'Numpad2') {
         this.callbacks.onStartMatch('T', this.lobbyDiff, this.lobbyBots);
-      } else if (e.code === 'Digit5') {
+      } else if (e.code === 'Digit5' || e.code === 'Numpad5') {
         this.callbacks.onStartMatch(Math.random() < 0.5 ? 'CT' : 'T', this.lobbyDiff, this.lobbyBots);
       }
       return;
     }
 
+    if (snap.phase === 'MATCH_END') {
+      if (e.code === 'Enter' || e.code === 'Space') {
+        e.preventDefault();
+        this.callbacks.onRestart();
+      }
+      return;
+    }
+
     if (snap.buyMenuOpen) {
-      const digitMatch = /^Digit([0-6])$/.exec(e.code);
+      const digitMatch = /^(?:Digit|Numpad)([0-6])$/.exec(e.code);
       if (digitMatch) {
+        e.preventDefault();
         const num = digitMatch[1];
         if (num === '0') {
           if (this.buyKeyStep === 'category') {
@@ -774,6 +783,7 @@ export class GameHud implements HudPort {
           }
         }
       } else if (e.code === 'Backspace') {
+        e.preventDefault();
         this.buyKeyStep = 'root';
         this.lastBuyRenderKey = '';
       }

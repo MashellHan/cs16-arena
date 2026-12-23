@@ -245,7 +245,26 @@ export class MatchEngine implements GameplayPort {
           if (a.team === team && !a.isPlayer) {
             if (this.snapshot.bomb.carrierId === a.id) {
               this.snapshot.bomb.carrierId = null;
+              if (
+                (this.snapshot.phase === 'LIVE' || this.snapshot.phase === 'BOMB_PLANTED') &&
+                !this.snapshot.bomb.planted &&
+                a.alive
+              ) {
+                this.snapshot.bomb.droppedPosition = { ...a.position };
+              }
             }
+            if (this.snapshot.bomb.plantingActorId === a.id) {
+              this.snapshot.bomb.plantingActorId = null;
+              this.snapshot.bomb.plantProgress = 0;
+            }
+            if (this.snapshot.bomb.defusingActorId === a.id) {
+              this.snapshot.bomb.defusingActorId = null;
+              this.snapshot.bomb.defuseProgress = 0;
+            }
+            this.grenadeBags.delete(a.id);
+            this.prevFireState.delete(a.id);
+            this.reloadSlotMap.delete(a.id);
+            this.nextFootstepAt.delete(a.id);
             this.snapshot.actors.splice(i, 1);
             toRemove--;
           }
@@ -432,6 +451,9 @@ export class MatchEngine implements GameplayPort {
     item: 'kevlar' | 'kevlarHelmet' | 'defuseKit' | 'ammo'
   ): { ok: boolean; reason?: string } {
     if (!actor.alive) return { ok: false, reason: 'Dead' };
+    if (this.snapshot.phase === 'LOBBY' || this.snapshot.phase === 'MATCH_END') {
+      return { ok: false, reason: 'Not in round' };
+    }
     if (item === 'kevlar') {
       if (actor.armor >= 100) return { ok: false, reason: 'Armor full' };
       if (actor.money < BUY_EQUIPMENT_PRICES.kevlar) {
@@ -1277,7 +1299,8 @@ export class MatchEngine implements GameplayPort {
           actor.position.x - bomb.position!.x,
           actor.position.z - bomb.position!.z
         );
-        if (d > 2.8) return false;
+        const dy = Math.abs(actor.position.y - bomb.position!.y);
+        if (d > 2.8 || dy > 2.2) return false;
         if (actor.isPlayer) {
           return !playerBlocked && playerInput.use;
         }
@@ -1481,6 +1504,8 @@ export class MatchEngine implements GameplayPort {
       this.snapshot.roundNumber >= this.settings.maxRounds
     ) {
       this.snapshot.phase = 'MATCH_END';
+      this.snapshot.buyMenuOpen = false;
+      this.snapshot.pauseMenuOpen = false;
       const winner: Team | null =
         this.snapshot.ctScore > this.snapshot.tScore
           ? 'CT'
