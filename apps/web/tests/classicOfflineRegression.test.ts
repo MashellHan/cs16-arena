@@ -79,4 +79,81 @@ describe('web-classic offline asset path & map catalog regression suite', () => 
     engine.changeMap(';;;');
     expect(engine.getCurrentMap()).toBe('de_dust2');
   });
+
+  it('auto-clears corrupted IndexedDB cache entries and returns null gracefully', async () => {
+    const origIdb = (globalThis as any).indexedDB;
+    const store = new Map<string, unknown>();
+
+    // Seed a corrupted archive record whose chunks are non-zip garbage and mismatched size
+    store.set('active-archive', {
+      meta: {
+        sourceName: 'corrupted.zip',
+        byteLength: 500,
+        fileCount: 2,
+        maps: ['de_dust2'],
+        hasDust2: true,
+        hasCstrike: true,
+        hasValve: true,
+        savedAt: Date.now(),
+      },
+      chunkCount: 1,
+      totalBytes: 500,
+    });
+    store.set('active-archive:chunk:0', new Uint8Array([0, 1, 2, 3]).buffer);
+
+    const makeReq = <T>(val: T) => {
+      const req: any = { result: val, onsuccess: null, onerror: null };
+      queueMicrotask(() => req.onsuccess?.());
+      return req;
+    };
+
+    const fakeDb = {
+      objectStoreNames: { contains: () => true },
+      createObjectStore: () => {},
+      close: () => {},
+      transaction: () => {
+        const tx: any = {
+          oncomplete: null,
+          onerror: null,
+          onabort: null,
+          objectStore: () => ({
+            get: (k: string) => makeReq(store.get(k)),
+            put: (v: unknown, k: string) => {
+              store.set(k, v);
+              queueMicrotask(() => tx.oncomplete?.());
+              return makeReq(undefined);
+            },
+            clear: () => {
+              store.clear();
+              const r = makeReq(undefined);
+              queueMicrotask(() => tx.oncomplete?.());
+              return r;
+            },
+          }),
+        };
+        return tx;
+      },
+    };
+
+    (globalThis as any).indexedDB = {
+      open: () => {
+        const req: any = { result: fakeDb, onupgradeneeded: null, onsuccess: null, onerror: null };
+        queueMicrotask(() => req.onsuccess?.());
+        return req;
+      },
+    };
+
+    try {
+      const logs: string[] = [];
+      const engine = new XashClassicEngine();
+      engine.onLog((l) => logs.push(l));
+
+      const meta = await engine.loadAssetsFromCache();
+      expect(meta).toBeNull();
+      expect(store.size).toBe(0);
+      expect(logs.some((l) => l.includes('size mismatch'))).toBe(true);
+    } finally {
+      (globalThis as any).indexedDB = origIdb;
+    }
+  });
 });

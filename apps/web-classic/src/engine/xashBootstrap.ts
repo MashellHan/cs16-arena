@@ -322,6 +322,7 @@ async function readArchiveChunksFromIndexedDB(): Promise<{
   meta: ClassicAssetMeta;
   chunks: Uint8Array[];
   totalBytes: number;
+  expectedTotalBytes?: number;
 } | null> {
   try {
     const db = await openAssetDb();
@@ -347,6 +348,7 @@ async function readArchiveChunksFromIndexedDB(): Promise<{
         meta: metaRec.meta,
         chunks: [new Uint8Array(metaRec.archiveBytes)],
         totalBytes: metaRec.archiveBytes.byteLength,
+        expectedTotalBytes: metaRec.totalBytes,
       };
     }
 
@@ -371,6 +373,7 @@ async function readArchiveChunksFromIndexedDB(): Promise<{
       );
       if (!buf) {
         db.close();
+        await clearAssetCache();
         return null;
       }
       const u8 = new Uint8Array(buf);
@@ -379,7 +382,12 @@ async function readArchiveChunksFromIndexedDB(): Promise<{
     }
 
     db.close();
-    return { meta: metaRec.meta, chunks, totalBytes };
+    return {
+      meta: metaRec.meta,
+      chunks,
+      totalBytes,
+      expectedTotalBytes: metaRec.totalBytes,
+    };
   } catch {
     return null;
   }
@@ -563,25 +571,47 @@ export class XashClassicEngine implements ClassicEnginePort {
     }
   }
 
+  private async clearIndexedDbSafely(reason: string): Promise<void> {
+    this.emitLog(`[idb] clearing corrupted/incomplete cache (${reason})`);
+    await clearAssetCache();
+  }
+
   async loadAssetsFromCache(): Promise<ClassicAssetMeta | null> {
     this.emitStatus({ stage: 'probing', message: '检查 IndexedDB 本地资产缓存...' });
     const rec = await readArchiveChunksFromIndexedDB();
     if (!rec) return null;
 
-    const assets = await extractZipStream(
-      rec.chunks,
-      rec.meta.sourceName,
-      rec.totalBytes,
-      (ev) => this.emitStatus(ev),
-      (m) => this.emitLog(m)
-    );
-    this.assets = assets;
-    this.emitStatus({
-      stage: 'idle',
-      message: `已从本地缓存秒速加载 ${assets.meta.fileCount} 个 CS 1.6 资源文件`,
-      fileCount: assets.meta.fileCount,
-    });
-    return assets.meta;
+    if (rec.expectedTotalBytes && rec.totalBytes !== rec.expectedTotalBytes) {
+      await this.clearIndexedDbSafely(
+        `size mismatch ${rec.totalBytes} != ${rec.expectedTotalBytes}`
+      );
+      return null;
+    }
+
+    try {
+      const assets = await extractZipStream(
+        rec.chunks,
+        rec.meta.sourceName,
+        rec.totalBytes,
+        (ev) => this.emitStatus(ev),
+        (m) => this.emitLog(m)
+      );
+      if (assets.meta.fileCount === 0 || (!assets.meta.hasCstrike && !assets.meta.hasValve)) {
+        await this.clearIndexedDbSafely('unpacked cache missing valve/cstrike files');
+        return null;
+      }
+      this.assets = assets;
+      this.emitStatus({
+        stage: 'idle',
+        message: `已从本地缓存秒速加载 ${assets.meta.fileCount} 个 CS 1.6 资源文件`,
+        fileCount: assets.meta.fileCount,
+      });
+      return assets.meta;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      await this.clearIndexedDbSafely(`unzip failed: ${msg}`);
+      return null;
+    }
   }
 
   async loadAssetsFromUrl(
@@ -859,40 +889,45 @@ export class XashClassicEngine implements ClassicEnginePort {
     });
 
     this.xash = xash;
-    await xash.init();
+    try {
+      await xash.init();
 
-    const emAny = xash.em as unknown as Record<string, unknown> | undefined;
-    const emMod = emAny?.Module as Record<string, unknown> | undefined;
-    this.wasmExports =
-      (emAny?.wasmExports as CapturedWasmExports | undefined) ??
-      (emAny?.asm as CapturedWasmExports | undefined) ??
-      (emMod?.wasmExports as CapturedWasmExports | undefined) ??
-      (emMod?.asm as CapturedWasmExports | undefined) ??
-      null;
-    const hasRelMouse =
-      typeof this.wasmExports?.SDL_SetRelativeMouseMode === 'function' ||
-      typeof emMod?._SDL_SetRelativeMouseMode === 'function';
-    this.emitLog(`[input] SDL_SetRelativeMouseMode hook: ${hasRelMouse ? 'ready' : 'elementPointerLock-only'}`);
+      const emAny = xash.em as unknown as Record<string, unknown> | undefined;
+      const emMod = emAny?.Module as Record<string, unknown> | undefined;
+      this.wasmExports =
+        (emAny?.wasmExports as CapturedWasmExports | undefined) ??
+        (emAny?.asm as CapturedWasmExports | undefined) ??
+        (emMod?.wasmExports as CapturedWasmExports | undefined) ??
+        (emMod?.asm as CapturedWasmExports | undefined) ??
+        null;
+      const hasRelMouse =
+        typeof this.wasmExports?.SDL_SetRelativeMouseMode === 'function' ||
+        typeof emMod?._SDL_SetRelativeMouseMode === 'function';
+      this.emitLog(`[input] SDL_SetRelativeMouseMode hook: ${hasRelMouse ? 'ready' : 'elementPointerLock-only'}`);
 
-    const fs = xash.em?.FS as EmscriptenFS | undefined;
-    if (!fs) {
-      throw new Error('Xash3D Emscripten 文件系统未就绪');
+      const fs = xash.em?.FS as EmscriptenFS | undefined;
+      if (!fs) {
+        throw new Error('Xash3D Emscripten 文件系统未就绪');
+      }
+
+      this.emitStatus({ stage: 'mounting', message: '正在挂载 CS 1.6 虚拟文件系统与 Bot...' });
+      await this.prepareAndMountFS(fs, urls, useYaPBRuntime);
+
+      this.installPointerLockAndInputBridge(canvas);
+
+      this.emitStatus({ stage: 'running', message: `启动地图 ${map} 中...` });
+      xash.main();
+
+      void this.runStartupSequence(xash, {
+        map,
+        botQuota,
+        botDifficulty,
+        team,
+      });
+    } catch (err) {
+      this.destroy();
+      throw err;
     }
-
-    this.emitStatus({ stage: 'mounting', message: '正在挂载 CS 1.6 虚拟文件系统与 Bot...' });
-    await this.prepareAndMountFS(fs, urls, useYaPBRuntime);
-
-    this.installPointerLockAndInputBridge(canvas);
-
-    this.emitStatus({ stage: 'running', message: `启动地图 ${map} 中...` });
-    xash.main();
-
-    void this.runStartupSequence(xash, {
-      map,
-      botQuota,
-      botDifficulty,
-      team,
-    });
   }
 
   private async runStartupSequence(
