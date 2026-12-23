@@ -1025,8 +1025,14 @@ export function mountClassicApp(root: HTMLElement, engine: ClassicEnginePort): (
     }
   };
   const onPointerLockChange = () => updatePointerLockUi();
+  const onBeforeUnload = () => {
+    if (state.isRunning) {
+      engine.destroy();
+    }
+  };
 
   window.addEventListener('keydown', onKeyDown);
+  window.addEventListener('beforeunload', onBeforeUnload);
   document.addEventListener('pointerlockchange', onPointerLockChange);
   document.addEventListener('webkitpointerlockchange', onPointerLockChange);
 
@@ -1040,6 +1046,7 @@ export function mountClassicApp(root: HTMLElement, engine: ClassicEnginePort): (
     unsubStatus();
     unsubLog();
     window.removeEventListener('keydown', onKeyDown);
+    window.removeEventListener('beforeunload', onBeforeUnload);
     document.removeEventListener('pointerlockchange', onPointerLockChange);
     document.removeEventListener('webkitpointerlockchange', onPointerLockChange);
     dropZone.removeEventListener('dragover', onDragOver);
