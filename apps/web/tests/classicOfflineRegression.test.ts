@@ -7,6 +7,7 @@ import {
 import {
   normalizeGameAssetPath,
   collectMapsAndMeta,
+  XashClassicEngine,
 } from '../../web-classic/src/engine/xashBootstrap';
 
 describe('web-classic offline asset path & map catalog regression suite', () => {
@@ -62,5 +63,20 @@ describe('web-classic offline asset path & map catalog regression suite', () => 
     expect(pickDefaultMap(['cs_italy', 'de_nuke'])).toBe('de_nuke');
     expect(pickDefaultMap(['cs_italy'])).toBe('cs_italy');
     expect(pickDefaultMap([])).toBe('de_dust2');
+  });
+
+  it('rejects boot cleanly when no assets are loaded and sanitizes changeMap arguments', async () => {
+    const engine = new XashClassicEngine();
+    const fakeCanvas = { id: 'canvas', width: 1280, height: 800 } as unknown as HTMLCanvasElement;
+
+    await expect(engine.boot({ canvas: fakeCanvas, map: 'de_dust2' })).rejects.toThrow(
+      /原版 CS 1\.6 资产未就绪/
+    );
+
+    engine.changeMap('de_inferno; quit');
+    expect(engine.getCurrentMap()).toBe('de_infernoquit');
+
+    engine.changeMap(';;;');
+    expect(engine.getCurrentMap()).toBe('de_dust2');
   });
 });
