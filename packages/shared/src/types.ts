@@ -347,4 +347,8 @@ export interface RaycastHit {
   colliderId?: string;
   actorId?: string;
   hitbox?: HitboxZone;
+  penetrated?: boolean;
+  penetrationScale?: number;
+  wallEntryPoint?: Vec3;
+  wallColliderId?: string;
 }

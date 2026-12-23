@@ -877,13 +877,23 @@ export class MatchEngine implements GameplayPort {
           const target = this.snapshot.actors.find((a) => a.id === hit.actorId);
           if (target && target.alive && target.team !== actor.team) {
             const hitbox = hit.hitbox ?? 'chest';
-            const { hpDamage, armorDamage } = calculateBulletDamage(
+            const penScale = hit.penetrated ? (hit.penetrationScale ?? 0.65) : 1.0;
+            const rawResult = calculateBulletDamage(
               spec,
               hitbox,
               hit.distance,
               target,
               weapon.silenced
             );
+            const hpDamage = Math.max(1, Math.round(rawResult.hpDamage * penScale));
+            const armorDamage = Math.round(rawResult.armorDamage * penScale);
+            if (hit.penetrated && hit.wallEntryPoint) {
+              callbacks.onImpact({
+                position: hit.wallEntryPoint,
+                normal: hit.normal,
+                kind: 'wall',
+              });
+            }
             this.applyDamageToActor(
               target,
               actor,
@@ -1186,7 +1196,7 @@ export class MatchEngine implements GameplayPort {
       });
       this.smokes.push({
         id: this.nextId('smoke'),
-        position: { x: g.position.x, y: 0, z: g.position.z },
+        position: { x: g.position.x, y: Math.max(0, g.position.y - 0.12), z: g.position.z },
         radius: 4.5,
         expiresAt: this.nowSec + 15,
       });

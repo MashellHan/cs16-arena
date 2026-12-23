@@ -643,8 +643,10 @@ export class BotBrainManager {
     }
 
     if (active && WEAPON_SPECS[active.id].fireMode === 'utility') {
-      // Don't switch away if we just selected nade to throw unless empty
-      return;
+      // Only keep utility equipped if it still has charges; otherwise switch back to a weapon
+      if (active.ammoInMag > 0) {
+        return;
+      }
     }
 
     const primary = bot.weapons[1];

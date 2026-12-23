@@ -104,4 +104,75 @@ describe('MatchEngine state-machine boundary fixes', () => {
     expect(snap.bomb.defusingActorId).toBe(player.id);
     expect(snap.bomb.defuseProgress).toBeGreaterThan(0);
   });
+
+  it('applies wallbang penetration damage attenuation and preserves elevated smoke height', () => {
+    const physics = new BasicPhysicsEngine();
+    const origRaycast = physics.raycastWorldAndActors.bind(physics);
+
+    // Stub a penetrated hit through a wooden crate (penetrationScale = 0.5)
+    let penetratedMode = false;
+    physics.raycastWorldAndActors = (...args) => {
+      const target = args[4].find((a) => a.team === 'T' && a.alive);
+      if (target) {
+        return {
+          hit: true,
+          distance: 10,
+          point: { x: target.position.x, y: target.position.y + 1.2, z: target.position.z },
+          normal: { x: 0, y: 0, z: 1 },
+          actorId: target.id,
+          hitbox: 'chest',
+          penetrated: penetratedMode,
+          penetrationScale: penetratedMode ? 0.5 : 1.0,
+          wallEntryPoint: penetratedMode ? { x: 0, y: 1.2, z: 5 } : undefined,
+        };
+      }
+      return origRaycast(...args);
+    };
+
+    const engine = new MatchEngine(physics);
+    engine.startMatch({ playerTeam: 'CT', botsPerTeam: 1, freezeTimeSec: 0.05 });
+    engine.tick(0.1, makeInput(), noopCallbacks);
+
+    const tBot = engine.getSnapshot().actors.find((a) => a.team === 'T')!;
+    const impacts: Array<{ kind: string }> = [];
+
+    // Direct shot
+    penetratedMode = false;
+    tBot.hp = 100;
+    engine.tick(0.05, makeInput({ fire: true }), {
+      ...noopCallbacks,
+      onImpact: (fx) => impacts.push({ kind: fx.kind }),
+    });
+    const directDmg = 100 - tBot.hp;
+
+    // Penetrated shot (after fire cooldown)
+    penetratedMode = true;
+    tBot.hp = 100;
+    engine.tick(0.5, makeInput({ fire: false }), noopCallbacks);
+    engine.tick(0.05, makeInput({ fire: true }), {
+      ...noopCallbacks,
+      onImpact: (fx) => impacts.push({ kind: fx.kind }),
+    });
+    const wallbangDmg = 100 - tBot.hp;
+
+    expect(directDmg).toBeGreaterThan(0);
+    expect(wallbangDmg).toBeLessThan(directDmg);
+    expect(impacts.some((i) => i.kind === 'wall')).toBe(true);
+
+    // Verify smoke deployed on elevated A-site deck (y=1.6) keeps elevated Y instead of clamping to y=0
+    const player = engine.getSnapshot().actors.find((a) => a.isPlayer)!;
+    player.money = 2000;
+    expect(engine.buyWeapon('smokegrenade').ok).toBe(true);
+    engine.selectSlot(5);
+    player.position = { x: 37, y: 1.6, z: -37 };
+    // Release trigger & clear fire cooldown before throwing utility straight down onto the deck
+    engine.tick(0.5, makeInput({ fire: false }), noopCallbacks);
+    engine.tick(0.05, makeInput({ fire: true, pitch: -1.45 }), noopCallbacks);
+    for (let i = 0; i < 45; i++) {
+      engine.tick(0.05, makeInput(), noopCallbacks);
+    }
+    const clouds = engine.getSmokeClouds();
+    expect(clouds.length).toBeGreaterThanOrEqual(1);
+    expect(clouds[0].position.y).toBeGreaterThan(1.0);
+  });
 });
