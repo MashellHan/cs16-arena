@@ -1095,7 +1095,7 @@ export class GameHud implements HudPort {
     }
 
     if (flash) {
-      const rem = player ? Math.max(0, player.flashBlindUntil - nowSec) : 0;
+      const rem = player && player.alive ? Math.max(0, player.flashBlindUntil - nowSec) : 0;
       flash.style.opacity = rem > 0 ? String(Math.min(0.96, rem / 1.4)) : '0';
     }
 

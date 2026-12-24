@@ -31,6 +31,30 @@ interface TransientFx {
   inVmScene?: boolean;
 }
 
+export function disposeTransientObject(
+  obj: THREE.Object3D,
+  sharedGeometries: ReadonlySet<THREE.BufferGeometry> = new Set(),
+  sharedMaterials: ReadonlySet<THREE.Material> = new Set()
+): void {
+  obj.traverse((child) => {
+    if (child instanceof THREE.Mesh) {
+      if (child.geometry && !sharedGeometries.has(child.geometry)) {
+        child.geometry.dispose();
+      }
+      const mats = Array.isArray(child.material) ? child.material : [child.material];
+      for (const m of mats) {
+        if (m && !sharedMaterials.has(m)) {
+          m.dispose();
+        }
+      }
+    } else if (child instanceof THREE.Sprite) {
+      if (child.material && !sharedMaterials.has(child.material)) {
+        child.material.dispose();
+      }
+    }
+  });
+}
+
 function createTiledPbrBoxMaterials(
   pair: PbrTexturePair,
   w: number,
@@ -85,6 +109,8 @@ export class ArenaRenderer {
     metalness: 0.88,
     roughness: 0.22,
   });
+  private sharedGeos = new Set<THREE.BufferGeometry>();
+  private sharedMats = new Set<THREE.Material>();
 
   // Dynamic world objects
   private actorRigs = new Map<string, CharacterRigInstance>();
@@ -191,6 +217,8 @@ export class ArenaRenderer {
 
     this.viewmodel = new FirstPersonViewmodel(this.textures);
     this.vmScene.add(this.viewmodel.root);
+    this.sharedGeos.add(this.shellGeo);
+    this.sharedMats.add(this.shellMat);
 
     // Sky Dome
     const sky = new THREE.Mesh(
@@ -596,16 +624,7 @@ export class ArenaRenderer {
         kind: 'explosion',
         initialScale: 0.5,
       });
-
-      const toFlash = pos.clone().sub(this.playerPos);
-      const dist = toFlash.length();
-      if (dist < 18) {
-        const facing = toFlash.normalize().dot(this.playerForward);
-        if (facing > 0.15 || dist < 4.5) {
-          const strength = Math.max(0.35, (1 - dist / 18) * (facing > 0.15 ? 1 : 0.6));
-          this.triggerFlashBlind(strength * 2.8);
-        }
-      }
+      // Flash blindness is driven authoritatively by MatchEngine (line-of-sight checked via player.flashBlindUntil)
     }
   }
 
@@ -684,7 +703,9 @@ export class ArenaRenderer {
       }
       this.lastTrackedReloadUntil = player.reloadingUntil;
 
-      if (player.flashBlindUntil > this.lastTrackedFlashUntil) {
+      if (player.flashBlindUntil === 0) {
+        this.flashRemaining = 0;
+      } else if (player.flashBlindUntil > this.lastTrackedFlashUntil) {
         const delta = player.flashBlindUntil - Math.max(this.lastTrackedFlashUntil, 0);
         if (delta > 0.05 && delta < 12) {
           this.triggerFlashBlind(delta);
@@ -757,6 +778,7 @@ export class ArenaRenderer {
     for (const [id, mesh] of this.grenadeMeshes) {
       if (!activeG.has(id)) {
         this.scene.remove(mesh);
+        disposeTransientObject(mesh, this.sharedGeos, this.sharedMats);
         this.grenadeMeshes.delete(id);
       }
     }
@@ -796,6 +818,7 @@ export class ArenaRenderer {
     for (const [id, group] of this.smokeGroups) {
       if (!activeS.has(id)) {
         this.scene.remove(group);
+        disposeTransientObject(group, this.sharedGeos, this.sharedMats);
         this.smokeGroups.delete(id);
       }
     }
@@ -841,6 +864,7 @@ export class ArenaRenderer {
       if (fx.age >= fx.maxAge) {
         if (fx.inVmScene) this.vmScene.remove(fx.obj);
         else this.scene.remove(fx.obj);
+        disposeTransientObject(fx.obj, this.sharedGeos, this.sharedMats);
         if (fx.kind === 'decal') this.decalCount = Math.max(0, this.decalCount - 1);
         this.fxList.splice(i, 1);
         continue;
