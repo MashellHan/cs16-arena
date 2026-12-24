@@ -566,7 +566,10 @@ export function mountClassicApp(root: HTMLElement, engine: ClassicEnginePort): (
   }
 
   function updatePointerLockUi(): void {
-    const locked = engine.isPointerLocked() || document.pointerLockElement === canvasEl;
+    const doc = document as Document & { webkitPointerLockElement?: Element | null };
+    const locked =
+      engine.isPointerLocked() ||
+      (document.pointerLockElement ?? doc.webkitPointerLockElement) === canvasEl;
     lockStatusPill.textContent = locked ? '鼠标已锁定 (Esc 释放)' : '点击画面锁定鼠标';
     lockStatusPill.classList.toggle('locked', locked);
   }

@@ -636,6 +636,12 @@ export class XashClassicEngine implements ClassicEnginePort {
       (m) => this.emitLog(m)
     );
 
+    if (assets.meta.fileCount === 0 || (!assets.meta.hasCstrike && !assets.meta.hasValve)) {
+      throw new Error(
+        `本地资产包 (${relUrl}) 无效或已损坏（未包含 valve/ 或 cstrike/ 资源），请重新运行 fetch-cs16-assets.sh 或手动导入 valve.zip`
+      );
+    }
+
     this.assets = assets;
     this.emitLog(`[assets] HTTP archive ready: ${assets.meta.fileCount} files, ${assets.meta.maps.length} maps`);
     this.emitStatus({
@@ -1266,13 +1272,23 @@ export class XashClassicEngine implements ClassicEnginePort {
   }
 
   async requestFullscreen(): Promise<void> {
-    const target = this.canvas?.parentElement ?? this.canvas;
+    const target = (this.canvas?.parentElement ?? this.canvas) as
+      | (HTMLElement & { webkitRequestFullscreen?: () => Promise<void> | void })
+      | null;
     if (!target) return;
+    const doc = document as Document & {
+      webkitFullscreenElement?: Element | null;
+      webkitExitFullscreen?: () => Promise<void> | void;
+    };
     try {
       if (document.fullscreenElement) {
         await document.exitFullscreen();
+      } else if (doc.webkitFullscreenElement && doc.webkitExitFullscreen) {
+        await doc.webkitExitFullscreen();
       } else if (target.requestFullscreen) {
         await target.requestFullscreen();
+      } else if (target.webkitRequestFullscreen) {
+        await target.webkitRequestFullscreen();
       }
     } catch {
       // Ignore fullscreen denial
