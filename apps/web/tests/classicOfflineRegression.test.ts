@@ -156,4 +156,23 @@ describe('web-classic offline asset path & map catalog regression suite', () => 
       (globalThis as any).indexedDB = origIdb;
     }
   });
+
+  it('rejects empty or non-CS16 HTTP archive in loadAssetsFromUrl without polluting loaded state', async () => {
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = (async () =>
+      new Response(new Uint8Array([80, 75, 5, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), {
+        status: 200,
+        headers: { 'content-type': 'application/zip' },
+      })) as typeof fetch;
+
+    try {
+      const engine = new XashClassicEngine();
+      await expect(
+        engine.loadAssetsFromUrl('game-assets/valve.zip', 'http://127.0.0.1:4174/')
+      ).rejects.toThrow(/无效或已损坏/);
+      expect(engine.getLoadedAssetsMeta()).toBeNull();
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
 });
