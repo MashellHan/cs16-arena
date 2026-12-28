@@ -526,6 +526,9 @@ export class XashClassicEngine implements ClassicEnginePort {
   private currentMap = 'de_dust2';
   private firstFrameSeen = false;
   private enteredGameSeen = false;
+  private bootGeneration = 0;
+  private cacheGeneration = 0;
+  private pendingDirCacheTimer: ReturnType<typeof setTimeout> | null = null;
 
   onLog(cb: (line: string) => void): () => void {
     this.logListeners.add(cb);
@@ -672,9 +675,14 @@ export class XashClassicEngine implements ClassicEnginePort {
 
     this.assets = assets;
     // Persist in background via <=16MB chunks so boot() is never blocked
+    const writeGen = ++this.cacheGeneration;
+    this.cancelPendingDirCache();
     void file
       .arrayBuffer()
-      .then((buf) => saveArchiveChunkedToIndexedDB(buf, assets.meta, (m) => this.emitLog(m)))
+      .then((buf) => {
+        if (this.cacheGeneration !== writeGen) return;
+        return saveArchiveChunkedToIndexedDB(buf, assets.meta, (m) => this.emitLog(m));
+      })
       .catch(() => {});
 
     this.emitStatus({
@@ -720,10 +728,15 @@ export class XashClassicEngine implements ClassicEnginePort {
     this.assets = { meta, files };
 
     // Pack & cache in background chunks without blocking boot()
-    setTimeout(() => {
+    const writeGen = ++this.cacheGeneration;
+    this.cancelPendingDirCache();
+    this.pendingDirCacheTimer = setTimeout(() => {
+      this.pendingDirCacheTimer = null;
+      if (this.cacheGeneration !== writeGen) return;
       try {
         const packed = zipSync(zipEntries, { level: 0 });
         const archiveCopy = packed.slice().buffer;
+        if (this.cacheGeneration !== writeGen) return;
         void saveArchiveChunkedToIndexedDB(
           archiveCopy,
           { ...meta, byteLength: archiveCopy.byteLength },
@@ -742,7 +755,16 @@ export class XashClassicEngine implements ClassicEnginePort {
     return meta;
   }
 
+  private cancelPendingDirCache(): void {
+    if (this.pendingDirCacheTimer !== null) {
+      clearTimeout(this.pendingDirCacheTimer);
+      this.pendingDirCacheTimer = null;
+    }
+  }
+
   async clearCache(): Promise<void> {
+    this.cacheGeneration++;
+    this.cancelPendingDirCache();
     this.assets = null;
     await clearAssetCache();
     this.emitStatus({ stage: 'idle', message: '已清理本地 IndexedDB 资产缓存' });
@@ -895,8 +917,17 @@ export class XashClassicEngine implements ClassicEnginePort {
     });
 
     this.xash = xash;
+    const myBootGen = ++this.bootGeneration;
     try {
       await xash.init();
+      if (this.bootGeneration !== myBootGen) {
+        try {
+          xash.quit();
+        } catch {
+          // Ignore quit errors on superseded boot
+        }
+        return;
+      }
 
       const emAny = xash.em as unknown as Record<string, unknown> | undefined;
       const emMod = emAny?.Module as Record<string, unknown> | undefined;
@@ -918,26 +949,30 @@ export class XashClassicEngine implements ClassicEnginePort {
 
       this.emitStatus({ stage: 'mounting', message: '正在挂载 CS 1.6 虚拟文件系统与 Bot...' });
       await this.prepareAndMountFS(fs, urls, useYaPBRuntime);
+      if (this.bootGeneration !== myBootGen) return;
 
       this.installPointerLockAndInputBridge(canvas);
 
       this.emitStatus({ stage: 'running', message: `启动地图 ${map} 中...` });
       xash.main();
 
-      void this.runStartupSequence(xash, {
+      void this.runStartupSequence(xash, myBootGen, {
         map,
         botQuota,
         botDifficulty,
         team,
       });
     } catch (err) {
-      this.destroy();
+      if (this.bootGeneration === myBootGen) {
+        this.destroy();
+      }
       throw err;
     }
   }
 
   private async runStartupSequence(
     xash: Xash3D,
+    bootGen: number,
     cfg: {
       map: string;
       botQuota: number;
@@ -945,6 +980,7 @@ export class XashClassicEngine implements ClassicEnginePort {
       team: 'CT' | 'T' | 'AUTO';
     }
   ): Promise<void> {
+    const stillActive = (): boolean => this.bootGeneration === bootGen && this.xash === xash && this.isRunning();
     // Wait briefly for the first rendered frame (do NOT rely solely on xash.waitLog
     // because removing -dev 2 silences "Time to first frame" and xash.waitLog only checks
     // timeouts when a new log arrives!)
@@ -963,7 +999,7 @@ export class XashClassicEngine implements ClassicEnginePort {
         );
       });
     }
-    if (!this.isRunning()) return;
+    if (!stillActive()) return;
 
     this.exec('deathmatch 1');
     this.exec('maxplayers 16');
@@ -978,7 +1014,7 @@ export class XashClassicEngine implements ClassicEnginePort {
       await new Promise<void>((r) => {
         const deadline = Date.now() + 2600;
         const poll = () => {
-          if (!this.isRunning() || this.enteredGameSeen || Date.now() >= deadline) {
+          if (!stillActive() || this.enteredGameSeen || Date.now() >= deadline) {
             r();
             return;
           }
@@ -987,10 +1023,10 @@ export class XashClassicEngine implements ClassicEnginePort {
         poll();
       });
     }
-    if (!this.isRunning()) return;
+    if (!stillActive()) return;
 
     await new Promise<void>((r) => setTimeout(r, 700));
-    if (!this.isRunning()) return;
+    if (!stillActive()) return;
 
     this.exec('mp_autoteambalance 0');
     this.exec('mp_limitteams 0');
@@ -1005,12 +1041,12 @@ export class XashClassicEngine implements ClassicEnginePort {
     const teamMenuCode = cfg.team === 'T' ? 1 : cfg.team === 'CT' ? 2 : 5;
     this.exec(`menuselect ${teamMenuCode}`);
     await new Promise<void>((r) => setTimeout(r, 500));
-    if (!this.isRunning()) return;
+    if (!stillActive()) return;
     this.exec('menuselect 1');
 
     // Wait for player spawn settle, then add bots and restore balance
     await new Promise<void>((r) => setTimeout(r, 600));
-    if (!this.isRunning()) return;
+    if (!stillActive()) return;
 
     this.exec('bot_join_after_player 1');
     this.exec('bot_quota_mode normal');
@@ -1375,6 +1411,8 @@ export class XashClassicEngine implements ClassicEnginePort {
   }
 
   destroy(): void {
+    this.bootGeneration++;
+    this.cancelPendingDirCache();
     for (const fn of this.cleanupListeners) fn();
     this.cleanupListeners = [];
     this.exitPointerLock();
