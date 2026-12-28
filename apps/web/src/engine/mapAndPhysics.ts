@@ -837,8 +837,15 @@ export class BasicPhysicsEngine implements PhysicsEnginePort {
 
       for (let s = 0; s < subSteps; s++) {
         // X
+        const { bounds } = this.map;
+        const minX = bounds.minX + 2 + GRENADE_RADIUS;
+        const maxX = bounds.maxX - 2 - GRENADE_RADIUS;
+        const minZ = bounds.minZ + 2 + GRENADE_RADIUS;
+        const maxZ = bounds.maxZ - 2 - GRENADE_RADIUS;
+
         const nextX = g.position.x + g.velocity.x * subDt;
-        if (this.checkGrenadeOverlap(nextX, g.position.y, g.position.z)) {
+        if (nextX < minX || nextX > maxX || this.checkGrenadeOverlap(nextX, g.position.y, g.position.z)) {
+          g.position.x = Math.max(minX, Math.min(maxX, g.position.x));
           g.velocity.x = -g.velocity.x * 0.56;
           g.velocity.z *= 0.85;
         } else {
@@ -847,7 +854,8 @@ export class BasicPhysicsEngine implements PhysicsEnginePort {
 
         // Z
         const nextZ = g.position.z + g.velocity.z * subDt;
-        if (this.checkGrenadeOverlap(g.position.x, g.position.y, nextZ)) {
+        if (nextZ < minZ || nextZ > maxZ || this.checkGrenadeOverlap(g.position.x, g.position.y, nextZ)) {
+          g.position.z = Math.max(minZ, Math.min(maxZ, g.position.z));
           g.velocity.z = -g.velocity.z * 0.56;
           g.velocity.x *= 0.85;
         } else {
