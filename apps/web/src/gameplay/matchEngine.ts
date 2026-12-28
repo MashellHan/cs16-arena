@@ -993,6 +993,12 @@ export class MatchEngine implements GameplayPort {
     victim.deaths += 1;
     victim.scopeLevel = 0;
     victim.reloadingUntil = 0;
+    victim.flashBlindUntil = 0;
+    this.reloadSlotMap.delete(victim.id);
+    this.prevFireState.delete(victim.id);
+    if (victim.isPlayer) {
+      this.snapshot.buyMenuOpen = false;
+    }
 
     if (killer && killer.id !== victim.id && killer.team !== victim.team) {
       killer.kills += 1;
@@ -1054,16 +1060,35 @@ export class MatchEngine implements GameplayPort {
     const eyeY = actor.position.y + (actor.crouching ? 1.15 : 1.65);
     const fuse = kind === 'flashbang' ? 1.5 : kind === 'smokegrenade' ? 1.8 : 1.9;
 
+    const { bounds } = this.physics.getMap();
+    const nadeMargin = 2.12;
+    const minX = bounds.minX + nadeMargin;
+    const maxX = bounds.maxX - nadeMargin;
+    const minZ = bounds.minZ + nadeMargin;
+    const maxZ = bounds.maxZ - nadeMargin;
+
+    // Avoid spawning grenade inside solid walls when throwing while pressed against cover
+    const spawnPos: Vec3 = {
+      x: Math.max(minX, Math.min(maxX, actor.position.x + dir.x * 0.6)),
+      y: eyeY + dir.y * 0.6,
+      z: Math.max(minZ, Math.min(maxZ, actor.position.z + dir.z * 0.6)),
+    };
+    const eyePos: Vec3 = { x: actor.position.x, y: eyeY, z: actor.position.z };
+    const clearSpawn = this.physics.hasLineOfSight(eyePos, spawnPos);
+    const finalPos: Vec3 = clearSpawn
+      ? spawnPos
+      : {
+          x: Math.max(minX, Math.min(maxX, actor.position.x + dir.x * 0.15)),
+          y: eyeY + dir.y * 0.15,
+          z: Math.max(minZ, Math.min(maxZ, actor.position.z + dir.z * 0.15)),
+        };
+
     this.grenades.push({
       id: this.nextId('nade'),
       kind,
       ownerId: actor.id,
       ownerTeam: actor.team,
-      position: {
-        x: actor.position.x + dir.x * 0.6,
-        y: eyeY + dir.y * 0.6,
-        z: actor.position.z + dir.z * 0.6,
-      },
+      position: finalPos,
       velocity: {
         x: dir.x * 16.5 + actor.velocity.x * 0.35,
         y: dir.y * 16.5 + 2.8,
@@ -1093,7 +1118,13 @@ export class MatchEngine implements GameplayPort {
       } else {
         delete actor.weapons[5];
         const fallback: WeaponSlot = actor.weapons[1] ? 1 : actor.weapons[2] ? 2 : 3;
+        if (actor.activeSlot !== fallback) {
+          actor.previousSlot = fallback === 1 ? (actor.weapons[2] ? 2 : 3) : 3;
+        }
         actor.activeSlot = fallback;
+        actor.scopeLevel = 0;
+        actor.reloadingUntil = 0;
+        this.reloadSlotMap.delete(actor.id);
       }
     }
   }
@@ -1451,11 +1482,15 @@ export class MatchEngine implements GameplayPort {
             const dmg = Math.round(500 * (1 - d / 30));
             actor.hp = Math.max(0, actor.hp - dmg);
             if (actor.hp <= 0) {
-              actor.alive = false;
-              actor.deaths += 1;
+              this.handleActorDeath(actor, null, 'c4', false);
             }
           }
         }
+        this.snapshot.bomb.carrierId = null;
+        this.snapshot.bomb.plantingActorId = null;
+        this.snapshot.bomb.plantProgress = 0;
+        this.snapshot.bomb.defusingActorId = null;
+        this.snapshot.bomb.defuseProgress = 0;
       }
 
       this.endRound(

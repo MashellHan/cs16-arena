@@ -175,4 +175,65 @@ describe('MatchEngine state-machine boundary fixes', () => {
     expect(clouds.length).toBeGreaterThanOrEqual(1);
     expect(clouds[0].position.y).toBeGreaterThan(1.0);
   });
+
+  it('clears C4 explosion victim states (scope/buyMenu/defuse/killFeed) and bounds grenades thrown near walls', () => {
+    const physics = new BasicPhysicsEngine();
+    const engine = new MatchEngine(physics);
+    engine.startMatch({ playerTeam: 'CT', botsPerTeam: 1, freezeTimeSec: 0.05 });
+    engine.tick(0.1, makeInput(), noopCallbacks);
+
+    const snap = engine.getSnapshot();
+    const player = snap.actors.find((a) => a.isPlayer)!;
+    const tBot = snap.actors.find((a) => a.team === 'T')!;
+
+    // 1. Test grenade thrown while pressed flush against a solid wall does not spawn inside the wall
+    player.money = 3000;
+    expect(engine.buyWeapon('hegrenade').ok).toBe(true);
+    engine.selectSlot(5);
+    // mid_frame_l is x: -10..-6, z: -2..0; stand right in front at z = 0.45 facing -Z (yaw = 0)
+    player.position = { x: -8, y: 0, z: 0.45 };
+    engine.tick(0.05, makeInput({ fire: true, yaw: 0, pitch: 0 }), noopCallbacks);
+    const thrown = engine.getGrenades();
+    expect(thrown.length).toBe(1);
+    expect(thrown[0].position.z).toBeGreaterThan(0);
+
+    // Step grenade flying high toward outer map perimeter: must remain within world bounds
+    thrown[0].position = { x: 52, y: 12, z: 0 };
+    thrown[0].velocity = { x: 40, y: 0, z: 0 };
+    physics.stepGrenades(thrown, 0.05, 0.1);
+    expect(thrown[0].position.x).toBeLessThanOrEqual(physics.getMap().bounds.maxX - 2);
+    expect(thrown[0].velocity.x).toBeLessThan(0);
+
+    // Verify quick-switch after throwing last grenade has a valid previousSlot (not stale slot 5)
+    expect(player.weapons[5]).toBeUndefined();
+    expect(player.activeSlot).toBe(2);
+    expect(player.previousSlot).toBe(3);
+
+    // 2. Test C4 detonation kills player cleanly via handleActorDeath: closes buy menu, clears scope/defuse, logs Bomb killFeed
+    player.position = { x: 0, y: 0, z: 0 };
+    player.hp = 100;
+    player.alive = true;
+    player.scopeLevel = 2;
+    player.flashBlindUntil = 99;
+    tBot.position = { x: -45, y: 0, z: 50 };
+    snap.phase = 'BOMB_PLANTED';
+    snap.phaseTimeRemainingSec = 0.02;
+    snap.bomb.planted = true;
+    snap.bomb.position = { x: 0, y: 0, z: 0 };
+    snap.bomb.defusingActorId = player.id;
+    snap.bomb.defuseProgress = 0.7;
+    snap.buyMenuOpen = true;
+
+    engine.tick(0.05, makeInput(), noopCallbacks);
+
+    expect(snap.phase).toBe('ROUND_END');
+    expect(player.alive).toBe(false);
+    expect(player.scopeLevel).toBe(0);
+    expect(player.flashBlindUntil).toBe(0);
+    expect(snap.buyMenuOpen).toBe(false);
+    expect(snap.bomb.defusingActorId).toBeNull();
+    expect(snap.bomb.defuseProgress).toBe(0);
+    expect(snap.killFeed[0]?.killerName).toBe('Bomb');
+    expect(snap.killFeed[0]?.weaponId).toBe('c4');
+  });
 });
