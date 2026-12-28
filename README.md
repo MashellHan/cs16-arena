@@ -1,5 +1,7 @@
 # CS 1.6 Arena
 
+English | [简体中文](./README.zh-CN.md)
+
 A browser & native macOS first-person tactical shooter inspired by **Counter-Strike 1.6**, delivering **two playable Web experiences** (**V3 Classic GoldSrc WASM** at `http://127.0.0.1:4174` and **V2 Remaster Three.js** at `http://127.0.0.1:4173`) alongside a native **Swift + WKWebView macOS Desktop App (`CS 1.6 Arena.app`)** powered by V3 Classic WASM.
 
 ---
