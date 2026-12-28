@@ -175,4 +175,72 @@ describe('web-classic offline asset path & map catalog regression suite', () => 
       globalThis.fetch = origFetch;
     }
   });
+
+  it('cancels pending background directory cache write when clearCache() is called immediately', async () => {
+    const origIdb = (globalThis as any).indexedDB;
+    const store = new Map<string, unknown>();
+
+    const makeReq = <T>(val: T) => {
+      const req: any = { result: val, onsuccess: null, onerror: null };
+      queueMicrotask(() => req.onsuccess?.());
+      return req;
+    };
+
+    const fakeDb = {
+      objectStoreNames: { contains: () => true },
+      createObjectStore: () => {},
+      close: () => {},
+      transaction: () => {
+        const tx: any = {
+          oncomplete: null,
+          onerror: null,
+          onabort: null,
+          objectStore: () => ({
+            get: (k: string) => makeReq(store.get(k)),
+            put: (v: unknown, k: string) => {
+              store.set(k, v);
+              queueMicrotask(() => tx.oncomplete?.());
+              return makeReq(undefined);
+            },
+            clear: () => {
+              store.clear();
+              const r = makeReq(undefined);
+              queueMicrotask(() => tx.oncomplete?.());
+              return r;
+            },
+          }),
+        };
+        return tx;
+      },
+    };
+
+    (globalThis as any).indexedDB = {
+      open: () => {
+        const req: any = { result: fakeDb, onupgradeneeded: null, onsuccess: null, onerror: null };
+        queueMicrotask(() => req.onsuccess?.());
+        return req;
+      },
+    };
+
+    try {
+      const engine = new XashClassicEngine();
+      const syntheticFile = {
+        name: 'de_dust2.bsp',
+        webkitRelativePath: 'cstrike/maps/de_dust2.bsp',
+        arrayBuffer: async () => new Uint8Array([1, 2, 3, 4]).buffer,
+      } as unknown as File;
+
+      const meta = await engine.loadAssetsFromDirectoryFiles([syntheticFile]);
+      expect(meta.maps).toEqual(['de_dust2']);
+
+      // Immediately clear cache before the 50ms deferred directory zipSync timer fires
+      await engine.clearCache();
+      await new Promise((r) => setTimeout(r, 90));
+
+      expect(engine.getLoadedAssetsMeta()).toBeNull();
+      expect(store.size).toBe(0);
+    } finally {
+      (globalThis as any).indexedDB = origIdb;
+    }
+  });
 });

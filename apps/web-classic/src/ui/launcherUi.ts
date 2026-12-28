@@ -133,6 +133,8 @@ export function mountClassicApp(root: HTMLElement, engine: ClassicEnginePort): (
     keybindsOpen: false,
   };
   let lastErrorMessage: string | null = null;
+  let disposed = false;
+  let probeRequestId = 0;
 
   const logs: string[] = [];
 
@@ -604,28 +606,35 @@ export function mountClassicApp(root: HTMLElement, engine: ClassicEnginePort): (
   }
 
   async function detectAssets(): Promise<void> {
+    const reqId = ++probeRequestId;
     lastErrorMessage = null;
     state.isBusy = true;
     renderAssetStatus();
     try {
       const cached = await engine.loadAssetsFromCache();
+      if (disposed || reqId !== probeRequestId) return;
       if (cached) {
         state.assetsMeta = cached;
         state.selectedMap = pickDefaultMap(cached.maps);
         appendLog(`[Launcher] Loaded cached assets: ${cached.sourceName} (${cached.maps.length} maps)`);
       } else {
         state.assetsMeta = null;
-        state.localArchiveReady = await engine.probeLocalArchive('game-assets/valve.zip');
+        const foundLocal = await engine.probeLocalArchive('game-assets/valve.zip');
+        if (disposed || reqId !== probeRequestId) return;
+        state.localArchiveReady = foundLocal;
         appendLog(`[Launcher] Local game-assets/valve.zip probe: ${state.localArchiveReady ? 'FOUND' : 'NOT FOUND'}`);
       }
     } catch (err) {
+      if (disposed || reqId !== probeRequestId) return;
       const msg = err instanceof Error ? err.message : String(err);
       appendLog(`[Launcher] Asset probe error: ${msg}`);
     } finally {
-      state.isBusy = false;
-      renderMapGroups();
-      renderSummary();
-      renderAssetStatus();
+      if (!disposed && reqId === probeRequestId) {
+        state.isBusy = false;
+        renderMapGroups();
+        renderSummary();
+        renderAssetStatus();
+      }
     }
   }
 
@@ -1028,6 +1037,14 @@ export function mountClassicApp(root: HTMLElement, engine: ClassicEnginePort): (
     }
   };
   const onPointerLockChange = () => updatePointerLockUi();
+  const onFullscreenChange = () => {
+    const doc = document as Document & { webkitFullscreenElement?: Element | null };
+    const fsBtn = root.querySelector('#btn-fullscreen');
+    if (fsBtn) {
+      const active = Boolean(document.fullscreenElement ?? doc.webkitFullscreenElement);
+      fsBtn.textContent = active ? '退出全屏' : '全屏';
+    }
+  };
   const onBeforeUnload = () => {
     if (state.isRunning) {
       engine.destroy();
@@ -1038,6 +1055,8 @@ export function mountClassicApp(root: HTMLElement, engine: ClassicEnginePort): (
   window.addEventListener('beforeunload', onBeforeUnload);
   document.addEventListener('pointerlockchange', onPointerLockChange);
   document.addEventListener('webkitpointerlockchange', onPointerLockChange);
+  document.addEventListener('fullscreenchange', onFullscreenChange);
+  document.addEventListener('webkitfullscreenchange', onFullscreenChange);
 
   // Initial render & auto-detection
   renderMapGroups();
@@ -1046,12 +1065,16 @@ export function mountClassicApp(root: HTMLElement, engine: ClassicEnginePort): (
   void detectAssets();
 
   return () => {
+    disposed = true;
+    probeRequestId++;
     unsubStatus();
     unsubLog();
     window.removeEventListener('keydown', onKeyDown);
     window.removeEventListener('beforeunload', onBeforeUnload);
     document.removeEventListener('pointerlockchange', onPointerLockChange);
     document.removeEventListener('webkitpointerlockchange', onPointerLockChange);
+    document.removeEventListener('fullscreenchange', onFullscreenChange);
+    document.removeEventListener('webkitfullscreenchange', onFullscreenChange);
     dropZone.removeEventListener('dragover', onDragOver);
     dropZone.removeEventListener('dragleave', onDragLeave);
     dropZone.removeEventListener('drop', onDrop);
