@@ -687,16 +687,14 @@ export function mountClassicApp(root: HTMLElement, engine: ClassicEnginePort): (
         botQuota: state.botQuota,
         botDifficulty: state.botDifficulty,
         team: state.team,
+        soloVsBots: state.soloVsBots,
         playerName: state.playerName.trim() || 'Player',
         useYaPB: true,
         renderer: state.renderer,
       };
 
       await engine.boot(cfg);
-      if (state.soloVsBots) {
-        engine.exec('mp_autoteambalance 0; mp_limitteams 0');
-      }
-      appendLog(`[Launcher] Engine booted on ${state.selectedMap} (bots=${state.botQuota}, diff=${state.botDifficulty})`);
+      appendLog(`[Launcher] Engine booted on ${state.selectedMap} (bots=${state.botQuota}, diff=${state.botDifficulty}, solo=${state.soloVsBots ? '1vN' : 'balanced'})`);
       renderViewState();
       updatePointerLockUi();
     } catch (err) {
@@ -859,7 +857,8 @@ export function mountClassicApp(root: HTMLElement, engine: ClassicEnginePort): (
   });
 
   function setBotQuota(q: number): void {
-    state.botQuota = Math.max(0, Math.min(31, Math.round(q)));
+    const safeQ = Number.isFinite(q) ? q : 0;
+    state.botQuota = Math.max(0, Math.min(31, Math.round(safeQ)));
     botQuotaInput.value = String(state.botQuota);
     if (state.isRunning) {
       engine.setBotQuota(state.botQuota);

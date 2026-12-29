@@ -7,6 +7,7 @@ import {
 import {
   normalizeGameAssetPath,
   collectMapsAndMeta,
+  buildPostSpawnBotCommands,
   XashClassicEngine,
 } from '../../web-classic/src/engine/xashBootstrap';
 
@@ -242,5 +243,97 @@ describe('web-classic offline asset path & map catalog regression suite', () => 
     } finally {
       (globalThis as any).indexedDB = origIdb;
     }
+  });
+
+  it('preserves 1vN soloVsBots team balance & enemy bot_join_team in post-spawn startup commands', () => {
+    const soloCt = buildPostSpawnBotCommands({
+      team: 'CT',
+      botQuota: 5,
+      botDifficulty: 2,
+      soloVsBots: true,
+    });
+    expect(soloCt).toContain('bot_join_team t');
+    expect(soloCt).toContain('bot_quota 5');
+    expect(soloCt).toContain('bot_difficulty 2');
+    expect(soloCt).toContain('mp_autoteambalance 0');
+    expect(soloCt).toContain('mp_limitteams 0');
+    expect(soloCt).not.toContain('mp_autoteambalance 1');
+
+    const soloT = buildPostSpawnBotCommands({
+      team: 'T',
+      botQuota: 5,
+      botDifficulty: 3,
+      soloVsBots: true,
+    });
+    expect(soloT).toContain('bot_join_team ct');
+    expect(soloT).toContain('mp_autoteambalance 0');
+    expect(soloT).toContain('mp_limitteams 0');
+
+    const balanced = buildPostSpawnBotCommands({
+      team: 'CT',
+      botQuota: 9,
+      botDifficulty: 1,
+      soloVsBots: false,
+    });
+    expect(balanced).toContain('bot_join_team any');
+    expect(balanced).toContain('bot_quota 9');
+    expect(balanced).toContain('mp_autoteambalance 1');
+    expect(balanced).toContain('mp_limitteams 1');
+
+    // Non-finite values must never leak NaN/Infinity into console commands
+    const sanitized = buildPostSpawnBotCommands({
+      team: 'AUTO',
+      botQuota: Number.NaN,
+      botDifficulty: Number.POSITIVE_INFINITY,
+      soloVsBots: false,
+    });
+    expect(sanitized.every((c) => !c.includes('NaN') && !c.includes('Infinity'))).toBe(true);
+    expect(sanitized).toContain('bot_difficulty 1');
+    expect(sanitized.some((c) => c.startsWith('bot_quota '))).toBe(false);
+  });
+
+  it('guards setBotQuota, setBotDifficulty, and restartRound against NaN and non-finite arguments', () => {
+    const engine = new XashClassicEngine();
+    const sent: string[] = [];
+    (engine as unknown as { xash: { exited: boolean; Cmd_ExecuteString: (cmd: string) => void } }).xash = {
+      exited: false,
+      Cmd_ExecuteString: (cmd: string) => {
+        sent.push(cmd);
+      },
+    };
+
+    engine.setBotQuota(Number.NaN);
+    engine.setBotQuota(Number.POSITIVE_INFINITY);
+    engine.setBotQuota(-4);
+    engine.setBotQuota(99);
+    engine.setBotDifficulty(Number.NaN as unknown as 1);
+    engine.setBotDifficulty(Number.NEGATIVE_INFINITY as unknown as 1);
+    engine.setBotDifficulty(4);
+    engine.restartRound(Number.NaN);
+    engine.restartRound(Number.POSITIVE_INFINITY);
+    engine.restartRound(0);
+    engine.restartRound(120);
+
+    expect(sent.every((cmd) => !cmd.includes('NaN') && !cmd.includes('Infinity'))).toBe(true);
+    expect(sent).toEqual([
+      'yb_quota 0',
+      'bot_quota 0',
+      'yb_quota 0',
+      'bot_quota 0',
+      'yb_quota 0',
+      'bot_quota 0',
+      'yb_quota 31',
+      'bot_quota 31',
+      'yb_difficulty 1',
+      'bot_difficulty 1',
+      'yb_difficulty 1',
+      'bot_difficulty 1',
+      'yb_difficulty 4',
+      'bot_difficulty 3',
+      'sv_restartround 1',
+      'sv_restartround 1',
+      'sv_restartround 1',
+      'sv_restartround 60',
+    ]);
   });
 });

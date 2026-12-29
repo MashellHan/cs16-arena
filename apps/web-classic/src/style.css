@@ -144,7 +144,7 @@ body,
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-start;
   padding: 18px 22px;
   background:
     radial-gradient(circle at 75% 25%, rgba(235, 178, 56, 0.24), transparent 46%),
@@ -172,6 +172,7 @@ body,
   z-index: 2;
   width: 1120px;
   max-width: 100%;
+  margin: auto 0;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -684,6 +685,10 @@ body,
 }
 
 @media (max-width: 900px) {
+  .launcher-header {
+    flex-direction: column;
+    align-items: flex-start;
+  }
   .launcher-window-body {
     grid-template-columns: 1fr;
   }

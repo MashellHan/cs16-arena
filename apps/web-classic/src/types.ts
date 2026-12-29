@@ -36,6 +36,7 @@ export interface ClassicBootConfig {
   botQuota?: number;
   botDifficulty?: 0 | 1 | 2 | 3 | 4;
   team?: 'CT' | 'T' | 'AUTO';
+  soloVsBots?: boolean;
   playerName?: string;
   useYaPB?: boolean;
   renderer?: 'gles3compat' | 'gl4es' | 'soft';

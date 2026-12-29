@@ -513,6 +513,53 @@ function safeSymlink(fs: EmscriptenFS, target: string, linkPath: string): void {
   }
 }
 
+function clampFiniteInt(val: number, min: number, max: number, fallback: number): number {
+  const safe = Number.isFinite(val) ? val : fallback;
+  return Math.max(min, Math.min(max, Math.round(safe)));
+}
+
+export function buildPostSpawnBotCommands(cfg: {
+  team: 'CT' | 'T' | 'AUTO';
+  botQuota: number;
+  botDifficulty: number;
+  soloVsBots?: boolean;
+  useYaPB?: boolean;
+}): string[] {
+  const solo = Boolean(cfg.soloVsBots);
+  const botJoinTeam = solo
+    ? cfg.team === 'CT'
+      ? 't'
+      : cfg.team === 'T'
+        ? 'ct'
+        : 'any'
+    : 'any';
+  const quota = clampFiniteInt(cfg.botQuota, 0, 31, 0);
+  const ybDiff = clampFiniteInt(cfg.botDifficulty, 0, 4, 1);
+  const csDiff = clampFiniteInt(cfg.botDifficulty, 0, 3, 1);
+
+  const cmds: string[] = [
+    'bot_join_after_player 1',
+    'bot_quota_mode normal',
+    `bot_join_team ${botJoinTeam}`,
+  ];
+  if (cfg.useYaPB) {
+    cmds.push(`yb_difficulty ${ybDiff}`);
+  }
+  cmds.push(`bot_difficulty ${csDiff}`);
+  if (quota > 0) {
+    if (cfg.useYaPB) {
+      cmds.push(`yb_quota ${quota}`);
+    }
+    cmds.push(`bot_quota ${quota}`);
+  }
+  if (solo) {
+    cmds.push('mp_autoteambalance 0', 'mp_limitteams 0');
+  } else {
+    cmds.push('mp_autoteambalance 1', 'mp_limitteams 1');
+  }
+  return cmds;
+}
+
 export class XashClassicEngine implements ClassicEnginePort {
   private xash: Xash3D | null = null;
   private canvas: HTMLCanvasElement | null = null;
@@ -781,6 +828,7 @@ export class XashClassicEngine implements ClassicEnginePort {
       botQuota = 9,
       botDifficulty = 1,
       team = 'CT',
+      soloVsBots = false,
       playerName = 'Player',
       useYaPB = true,
       renderer = 'gles3compat',
@@ -961,6 +1009,7 @@ export class XashClassicEngine implements ClassicEnginePort {
         botQuota,
         botDifficulty,
         team,
+        soloVsBots,
       });
     } catch (err) {
       if (this.bootGeneration === myBootGen) {
@@ -978,6 +1027,7 @@ export class XashClassicEngine implements ClassicEnginePort {
       botQuota: number;
       botDifficulty: 0 | 1 | 2 | 3 | 4;
       team: 'CT' | 'T' | 'AUTO';
+      soloVsBots?: boolean;
     }
   ): Promise<void> {
     const stillActive = (): boolean => this.bootGeneration === bootGen && this.xash === xash && this.isRunning();
@@ -1044,18 +1094,19 @@ export class XashClassicEngine implements ClassicEnginePort {
     if (!stillActive()) return;
     this.exec('menuselect 1');
 
-    // Wait for player spawn settle, then add bots and restore balance
+    // Wait for player spawn settle, then add bots and apply team balance policy
     await new Promise<void>((r) => setTimeout(r, 600));
     if (!stillActive()) return;
 
-    this.exec('bot_join_after_player 1');
-    this.exec('bot_quota_mode normal');
-    this.setBotDifficulty(cfg.botDifficulty);
-    if (cfg.botQuota > 0) {
-      this.setBotQuota(cfg.botQuota);
+    for (const cmd of buildPostSpawnBotCommands({
+      team: cfg.team,
+      botQuota: cfg.botQuota,
+      botDifficulty: cfg.botDifficulty,
+      soloVsBots: cfg.soloVsBots,
+      useYaPB: this.useYaPB,
+    })) {
+      this.exec(cmd);
     }
-    this.exec('mp_autoteambalance 1');
-    this.exec('mp_limitteams 1');
   }
 
   private async fetchBinary(url: string, label: string): Promise<Uint8Array> {
@@ -1372,7 +1423,7 @@ export class XashClassicEngine implements ClassicEnginePort {
   }
 
   setBotQuota(quota: number): void {
-    const clamped = Math.max(0, Math.min(31, Math.round(quota)));
+    const clamped = clampFiniteInt(quota, 0, 31, 0);
     if (this.useYaPB) {
       this.exec(`yb_quota ${clamped}`);
     }
@@ -1380,8 +1431,8 @@ export class XashClassicEngine implements ClassicEnginePort {
   }
 
   setBotDifficulty(difficulty: 0 | 1 | 2 | 3 | 4): void {
-    const ybDiff = Math.max(0, Math.min(4, Math.round(difficulty)));
-    const csDiff = Math.max(0, Math.min(3, Math.round(difficulty)));
+    const ybDiff = clampFiniteInt(difficulty, 0, 4, 1);
+    const csDiff = clampFiniteInt(difficulty, 0, 3, 1);
     if (this.useYaPB) {
       this.exec(`yb_difficulty ${ybDiff}`);
     }
@@ -1394,7 +1445,7 @@ export class XashClassicEngine implements ClassicEnginePort {
   }
 
   restartRound(delaySec = 1): void {
-    this.exec(`sv_restartround ${Math.max(1, Math.round(delaySec))}`);
+    this.exec(`sv_restartround ${clampFiniteInt(delaySec, 1, 60, 1)}`);
   }
 
   kickAllBots(): void {
