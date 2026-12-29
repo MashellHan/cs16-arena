@@ -4,7 +4,15 @@ import { ActorState, WEAPON_SPECS, WeaponId } from '@cs16/shared';
 import { FirstPersonViewmodel, buildThirdPersonWeaponMesh } from '../src/engine/viewmodel';
 import { createCharacterRig, updateCharacterRig } from '../src/engine/characterRig';
 import { DUST_ARENA_MAP } from '../src/engine/dustMap';
-import { disposeTransientObject } from '../src/engine/renderer';
+import {
+  disposeTransientObject,
+  enforceFxBudget,
+  MAX_TRANSIENT_FX,
+} from '../src/engine/renderer';
+import {
+  disposeMaterialTextureSet,
+  MaterialTextureSet,
+} from '../src/engine/proceduralTextures';
 
 describe('V2 Visual Fidelity & Asset Contracts', () => {
   it('provides distinct first-person viewmodel meshes with tactical hands and muzzle positions for all 12 weapons', () => {
@@ -143,5 +151,51 @@ describe('V2 Visual Fidelity & Asset Contracts', () => {
     for (const spy of rigGeoSpies) {
       expect(spy).toHaveBeenCalledTimes(1);
     }
+  });
+
+  it('evicts oldest transient FX when MAX_TRANSIENT_FX budget is reached and disposes procedural textures', () => {
+    const list: Array<{ id: number; disposed: boolean }> = [];
+    const evictedIds: number[] = [];
+
+    for (let i = 0; i < MAX_TRANSIENT_FX + 15; i++) {
+      enforceFxBudget(list, MAX_TRANSIENT_FX, (item) => {
+        item.disposed = true;
+        evictedIds.push(item.id);
+      });
+      list.push({ id: i, disposed: false });
+    }
+
+    expect(list.length).toBe(MAX_TRANSIENT_FX);
+    expect(evictedIds.length).toBe(15);
+    expect(evictedIds[0]).toBe(0);
+    expect(evictedIds[14]).toBe(14);
+    expect(list[0].id).toBe(15);
+
+    const makeTex = () => ({ dispose: vi.fn() }) as unknown as THREE.CanvasTexture;
+    const makePair = () => ({ map: makeTex(), normalMap: makeTex() });
+    const fakeSet: MaterialTextureSet = {
+      sand: makePair(),
+      sand_wall: makePair(),
+      crate_wood: makePair(),
+      crate_metal: makePair(),
+      door_metal: makePair(),
+      concrete: makePair(),
+      brick: makePair(),
+      gunmetal: makeTex(),
+      wood_stock: makeTex(),
+      glove: makeTex(),
+      siteA: makeTex(),
+      siteB: makeTex(),
+      sky: makeTex(),
+      smoke: makeTex(),
+    };
+
+    disposeMaterialTextureSet(fakeSet);
+
+    expect(fakeSet.sand.map.dispose).toHaveBeenCalledTimes(1);
+    expect(fakeSet.sand.normalMap.dispose).toHaveBeenCalledTimes(1);
+    expect(fakeSet.brick.normalMap.dispose).toHaveBeenCalledTimes(1);
+    expect(fakeSet.smoke.dispose).toHaveBeenCalledTimes(1);
+    expect(fakeSet.sky.dispose).toHaveBeenCalledTimes(1);
   });
 });

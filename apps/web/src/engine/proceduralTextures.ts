@@ -130,6 +130,29 @@ export function buildProceduralTextures(): MaterialTextureSet {
   };
 }
 
+export function disposeMaterialTextureSet(set: MaterialTextureSet): void {
+  const pairs: PbrTexturePair[] = [
+    set.sand,
+    set.sand_wall,
+    set.crate_wood,
+    set.crate_metal,
+    set.door_metal,
+    set.concrete,
+    set.brick,
+  ];
+  for (const pair of pairs) {
+    pair.map.dispose();
+    pair.normalMap.dispose();
+  }
+  set.gunmetal.dispose();
+  set.wood_stock.dispose();
+  set.glove.dispose();
+  set.siteA.dispose();
+  set.siteB.dispose();
+  set.sky.dispose();
+  set.smoke.dispose();
+}
+
 function createSandPbr(): PbrTexturePair {
   const { canvas, ctx } = createCanvas(256, 256);
   const { canvas: hCanvas, ctx: hCtx } = createCanvas(256, 256);
