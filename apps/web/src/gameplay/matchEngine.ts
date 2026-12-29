@@ -374,6 +374,9 @@ export class MatchEngine implements GameplayPort {
   }
 
   setPauseMenuOpen(open: boolean): void {
+    if (open && (this.snapshot.phase === 'LOBBY' || this.snapshot.phase === 'MATCH_END')) {
+      return;
+    }
     this.snapshot.pauseMenuOpen = open;
   }
 
@@ -1251,7 +1254,8 @@ export class MatchEngine implements GameplayPort {
           actor.position.x - bomb.droppedPosition.x,
           actor.position.z - bomb.droppedPosition.z
         );
-        if (d <= 2.0) {
+        const dy = Math.abs(actor.position.y - bomb.droppedPosition.y);
+        if (d <= 2.0 && dy <= 2.2) {
           bomb.carrierId = actor.id;
           bomb.droppedPosition = null;
           actor.weapons[4] = createWeaponInstance('c4');
@@ -1551,6 +1555,7 @@ export class MatchEngine implements GameplayPort {
       this.snapshot.phase = 'MATCH_END';
       this.snapshot.buyMenuOpen = false;
       this.snapshot.pauseMenuOpen = false;
+      this.snapshot.scoreboardOpen = false;
       const winner: Team | null =
         this.snapshot.ctScore > this.snapshot.tScore
           ? 'CT'
@@ -1570,6 +1575,13 @@ export class MatchEngine implements GameplayPort {
     this.snapshot.phaseTimeRemainingSec = this.settings.freezeTimeSec;
     this.snapshot.winnerTeam = null;
     this.snapshot.roundEndReason = null;
+    this.snapshot.hitMarkerUntil = 0;
+    this.snapshot.hitMarkerHeadshot = false;
+    this.snapshot.damageIndicatorAngle = null;
+    this.snapshot.damageIndicatorUntil = 0;
+    this.snapshot.currentSpread = 0.005;
+    this.nextBombBeepAt = 0;
+    this.nextPlantSoundAt = 0;
     this.snapshot.radioBanner = {
       text: `Round ${this.snapshot.roundNumber} — Freeze Time`,
       until: this.nowSec + 2.5,
@@ -1647,6 +1659,7 @@ export class MatchEngine implements GameplayPort {
 
     this.reloadSlotMap.clear();
     this.prevFireState.clear();
+    this.nextFootstepAt.clear();
     this.assignC4ToRandomT();
     this.botBrain.resetForRound(this.snapshot.roundNumber, this.snapshot.actors, map);
   }

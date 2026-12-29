@@ -71,7 +71,7 @@ input = new InputController(canvas, {
   onCycleSlot: (delta) => match.cycleSlot(delta),
   onToggleBuyMenu: () => {
     const snap = match.getSnapshot();
-    if (snap.phase === 'LOBBY') return;
+    if (snap.phase === 'LOBBY' || snap.phase === 'MATCH_END') return;
     match.toggleBuyMenu();
     const open = match.getSnapshot().buyMenuOpen;
     input.setMenuOpen(open || match.getSnapshot().pauseMenuOpen);
@@ -81,7 +81,7 @@ input = new InputController(canvas, {
   onScoreboardChange: (open) => match.setScoreboardOpen(open),
   onTogglePauseMenu: () => {
     const snap = match.getSnapshot();
-    if (snap.phase === 'LOBBY') return;
+    if (snap.phase === 'LOBBY' || snap.phase === 'MATCH_END') return;
     if (snap.buyMenuOpen) {
       match.toggleBuyMenu(false);
       input.setMenuOpen(false);
@@ -107,8 +107,12 @@ function frame(now: number): void {
   lastTime = now;
 
   const snap = match.getSnapshot();
-  const menuOpen = snap.phase === 'LOBBY' || snap.buyMenuOpen || snap.pauseMenuOpen;
+  const menuOpen =
+    snap.phase === 'LOBBY' || snap.phase === 'MATCH_END' || snap.buyMenuOpen || snap.pauseMenuOpen;
   input.setMenuOpen(menuOpen);
+  if (snap.phase === 'MATCH_END' && input.isPointerLocked()) {
+    input.exitPointerLock();
+  }
 
   const playerInput = input.getInputState();
   match.tick(dt, playerInput, {
