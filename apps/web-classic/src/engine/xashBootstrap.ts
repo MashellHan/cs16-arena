@@ -260,60 +260,91 @@ async function saveArchiveChunkedToIndexedDB(
   meta: ClassicAssetMeta,
   onLog?: (msg: string) => void
 ): Promise<void> {
-  try {
-    const db = await openAssetDb();
-    const totalBytes = archiveBytes.byteLength;
-    const chunkCount = Math.max(1, Math.ceil(totalBytes / IDB_CHUNK_BYTES));
-
-    // Clear previous chunks first
+  let db: IDBDatabase | null = null;
+  const clearPartial = async (): Promise<void> => {
+    if (!db) return;
     await withTimeout(
       new Promise<void>((resolve) => {
-        const tx = db.transaction(IDB_STORE, 'readwrite');
+        const tx = db!.transaction(IDB_STORE, 'readwrite');
         tx.objectStore(IDB_STORE).clear();
         tx.oncomplete = () => resolve();
         tx.onerror = () => resolve();
+        tx.onabort = () => resolve();
       }),
       IDB_TIMEOUT_MS,
       undefined
     );
+  };
+
+  try {
+    db = await openAssetDb();
+    const totalBytes = archiveBytes.byteLength;
+    const chunkCount = Math.max(1, Math.ceil(totalBytes / IDB_CHUNK_BYTES));
+
+    // Clear previous chunks first
+    await clearPartial();
 
     for (let i = 0; i < chunkCount; i++) {
       const start = i * IDB_CHUNK_BYTES;
       const end = Math.min(totalBytes, start + IDB_CHUNK_BYTES);
       const slice = archiveBytes.slice(start, end);
-      const ok = await withTimeout(
-        new Promise<boolean>((resolve) => {
-          const tx = db.transaction(IDB_STORE, 'readwrite');
+      const writeResult = await withTimeout<{ ok: boolean; reason?: string }>(
+        new Promise((resolve) => {
+          const tx = db!.transaction(IDB_STORE, 'readwrite');
           tx.objectStore(IDB_STORE).put(slice, `${IDB_KEY}:chunk:${i}`);
-          tx.oncomplete = () => resolve(true);
-          tx.onerror = () => resolve(false);
-          tx.onabort = () => resolve(false);
+          tx.oncomplete = () => resolve({ ok: true });
+          tx.onerror = () =>
+            resolve({ ok: false, reason: tx.error?.name || tx.error?.message || 'tx error' });
+          tx.onabort = () =>
+            resolve({ ok: false, reason: tx.error?.name || tx.error?.message || 'tx aborted' });
         }),
         IDB_TIMEOUT_MS,
-        false
+        { ok: false, reason: 'timeout' }
       );
-      if (!ok) {
-        onLog?.(`[idb] chunk ${i + 1}/${chunkCount} write aborted or timed out, skipping cache`);
+      if (!writeResult.ok) {
+        onLog?.(
+          `[idb] chunk ${i + 1}/${chunkCount} write failed (${writeResult.reason ?? 'unknown'}), clearing partial cache`
+        );
+        await clearPartial();
         db.close();
+        db = null;
         return;
       }
     }
 
-    await withTimeout(
-      new Promise<void>((resolve) => {
-        const tx = db.transaction(IDB_STORE, 'readwrite');
+    const metaResult = await withTimeout<{ ok: boolean; reason?: string }>(
+      new Promise((resolve) => {
+        const tx = db!.transaction(IDB_STORE, 'readwrite');
         const record: StoredArchiveRecord = { meta, chunkCount, totalBytes };
         tx.objectStore(IDB_STORE).put(record, IDB_KEY);
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => resolve();
+        tx.oncomplete = () => resolve({ ok: true });
+        tx.onerror = () =>
+          resolve({ ok: false, reason: tx.error?.name || tx.error?.message || 'tx error' });
+        tx.onabort = () =>
+          resolve({ ok: false, reason: tx.error?.name || tx.error?.message || 'tx aborted' });
       }),
       IDB_TIMEOUT_MS,
-      undefined
+      { ok: false, reason: 'timeout' }
     );
 
+    if (!metaResult.ok) {
+      onLog?.(
+        `[idb] metadata write failed (${metaResult.reason ?? 'unknown'}), clearing partial cache`
+      );
+      await clearPartial();
+      db.close();
+      db = null;
+      return;
+    }
+
     db.close();
+    db = null;
     onLog?.(`[idb] cached ${meta.sourceName} in ${chunkCount} chunks (${Math.round(totalBytes / (1024 * 1024))}MB)`);
   } catch (err) {
+    if (db) {
+      await clearPartial().catch(() => {});
+      db.close();
+    }
     onLog?.(`[idb] cache skipped: ${err instanceof Error ? err.message : String(err)}`);
   }
 }
@@ -342,6 +373,16 @@ async function readArchiveChunksFromIndexedDB(): Promise<{
       return null;
     }
 
+    const validMeta =
+      Boolean(metaRec.meta) &&
+      typeof metaRec.meta.sourceName === 'string' &&
+      Array.isArray(metaRec.meta.maps);
+    if (!validMeta) {
+      db.close();
+      await clearAssetCache();
+      return null;
+    }
+
     if (metaRec.archiveBytes) {
       db.close();
       return {
@@ -353,8 +394,9 @@ async function readArchiveChunksFromIndexedDB(): Promise<{
     }
 
     const chunkCount = metaRec.chunkCount ?? 0;
-    if (chunkCount <= 0) {
+    if (!Number.isInteger(chunkCount) || chunkCount <= 0) {
       db.close();
+      await clearAssetCache();
       return null;
     }
 
@@ -611,11 +653,35 @@ export class XashClassicEngine implements ClassicEnginePort {
     relUrl = 'game-assets/valve.zip',
     engineBaseUrl?: string
   ): Promise<boolean> {
+    const url = resolveUrl(relUrl, engineBaseUrl);
+    const fetchWithTimeout = async (init: RequestInit): Promise<Response> => {
+      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timer = controller ? setTimeout(() => controller.abort(), 4000) : null;
+      try {
+        return await fetch(url, controller ? { ...init, signal: controller.signal } : init);
+      } finally {
+        if (timer !== null) clearTimeout(timer);
+      }
+    };
+
     try {
-      const url = resolveUrl(relUrl, engineBaseUrl);
-      const res = await fetch(url, { method: 'HEAD' });
-      const contentType = res.headers.get('content-type') ?? '';
-      return res.ok && !contentType.includes('text/html');
+      const headRes = await fetchWithTimeout({ method: 'HEAD' });
+      if (headRes.status === 405 || headRes.status === 501) {
+        const rangeRes = await fetchWithTimeout({
+          method: 'GET',
+          headers: { Range: 'bytes=0-3' },
+        });
+        const rangeType = (rangeRes.headers.get('content-type') ?? '').toLowerCase();
+        const rangeLen = rangeRes.headers.get('content-length');
+        return (
+          (rangeRes.ok || rangeRes.status === 206) &&
+          !rangeType.includes('text/html') &&
+          rangeLen !== '0'
+        );
+      }
+      const contentType = (headRes.headers.get('content-type') ?? '').toLowerCase();
+      const contentLength = headRes.headers.get('content-length');
+      return headRes.ok && !contentType.includes('text/html') && contentLength !== '0';
     } catch {
       return false;
     }
