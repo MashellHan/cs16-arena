@@ -407,6 +407,7 @@ export function mountClassicApp(root: HTMLElement, engine: ClassicEnginePort): (
   const dropZone = root.querySelector('#drop-zone') as HTMLElement;
   const zipInput = root.querySelector('#asset-zip-input') as HTMLInputElement;
   const dirInput = root.querySelector('#asset-dir-input') as HTMLInputElement;
+  const reprobeBtn = root.querySelector('#btn-reprobe') as HTMLButtonElement;
   const preloadBtn = root.querySelector('#btn-preload-local') as HTMLButtonElement;
   const clearCacheBtn = root.querySelector('#btn-clear-cache') as HTMLButtonElement;
   const scriptGuide = root.querySelector('#script-guide') as HTMLElement;
@@ -508,6 +509,11 @@ export function mountClassicApp(root: HTMLElement, engine: ClassicEnginePort): (
   function renderAssetStatus(): void {
     const hasReady = Boolean(state.assetsMeta) || state.localArchiveReady;
     startBtn.disabled = state.isBusy || !hasReady;
+    reprobeBtn.disabled = state.isBusy;
+    preloadBtn.disabled = state.isBusy;
+    clearCacheBtn.disabled = state.isBusy;
+    zipInput.disabled = state.isBusy;
+    dirInput.disabled = state.isBusy;
 
     if (lastErrorMessage && !state.isBusy) {
       headerDot.className = 'status-dot error';
@@ -639,6 +645,7 @@ export function mountClassicApp(root: HTMLElement, engine: ClassicEnginePort): (
   }
 
   async function loadFromLocalArchive(): Promise<ClassicAssetMeta | null> {
+    if (state.isBusy) return null;
     lastErrorMessage = null;
     state.isBusy = true;
     renderAssetStatus();
@@ -716,24 +723,37 @@ export function mountClassicApp(root: HTMLElement, engine: ClassicEnginePort): (
   const unsubLog = engine.onLog(appendLog);
 
   // Bind UI events
-  root.querySelector('#btn-reprobe')?.addEventListener('click', () => {
+  reprobeBtn.addEventListener('click', () => {
+    if (state.isBusy) return;
     void detectAssets();
   });
 
   preloadBtn.addEventListener('click', () => {
+    if (state.isBusy) return;
     void loadFromLocalArchive();
   });
 
   clearCacheBtn.addEventListener('click', () => {
+    if (state.isBusy) return;
     void (async () => {
-      await engine.clearCache();
-      state.assetsMeta = null;
+      state.isBusy = true;
+      renderAssetStatus();
+      try {
+        await engine.clearCache();
+        state.assetsMeta = null;
+        appendLog('[Launcher] IndexedDB asset cache cleared.');
+      } finally {
+        state.isBusy = false;
+      }
       await detectAssets();
-      appendLog('[Launcher] IndexedDB asset cache cleared.');
     })();
   });
 
   zipInput.addEventListener('change', () => {
+    if (state.isBusy) {
+      zipInput.value = '';
+      return;
+    }
     const file = zipInput.files?.[0];
     if (!file) return;
     void (async () => {
@@ -760,6 +780,10 @@ export function mountClassicApp(root: HTMLElement, engine: ClassicEnginePort): (
   });
 
   dirInput.addEventListener('change', () => {
+    if (state.isBusy) {
+      dirInput.value = '';
+      return;
+    }
     const files = dirInput.files;
     if (!files || files.length === 0) return;
     void (async () => {
@@ -795,7 +819,7 @@ export function mountClassicApp(root: HTMLElement, engine: ClassicEnginePort): (
   const onDrop = (e: DragEvent) => {
     e.preventDefault();
     dropZone.classList.remove('dragover');
-    if (!e.dataTransfer) return;
+    if (state.isBusy || !e.dataTransfer) return;
     void (async () => {
       lastErrorMessage = null;
       state.isBusy = true;

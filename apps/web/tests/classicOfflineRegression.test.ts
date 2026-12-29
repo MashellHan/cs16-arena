@@ -336,4 +336,130 @@ describe('web-classic offline asset path & map catalog regression suite', () => 
       'sv_restartround 60',
     ]);
   });
+
+  it('clears partial IndexedDB chunks on QuotaExceededError and recovers from malformed cache metadata', async () => {
+    const origIdb = (globalThis as any).indexedDB;
+    const store = new Map<string, unknown>();
+    let failOnPutKey: string | null = null;
+
+    const makeReq = <T>(val: T) => {
+      const req: any = { result: val, onsuccess: null, onerror: null };
+      queueMicrotask(() => req.onsuccess?.());
+      return req;
+    };
+
+    const fakeDb = {
+      objectStoreNames: { contains: () => true },
+      createObjectStore: () => {},
+      close: () => {},
+      transaction: () => {
+        const tx: any = {
+          error: null,
+          oncomplete: null,
+          onerror: null,
+          onabort: null,
+          objectStore: () => ({
+            get: (k: string) => makeReq(store.get(k)),
+            put: (v: unknown, k: string) => {
+              if (failOnPutKey && k === failOnPutKey) {
+                tx.error = { name: 'QuotaExceededError', message: 'Quota exceeded' };
+                queueMicrotask(() => tx.onabort?.());
+                return makeReq(undefined);
+              }
+              store.set(k, v);
+              queueMicrotask(() => tx.oncomplete?.());
+              return makeReq(undefined);
+            },
+            clear: () => {
+              store.clear();
+              const r = makeReq(undefined);
+              queueMicrotask(() => tx.oncomplete?.());
+              return r;
+            },
+          }),
+        };
+        return tx;
+      },
+    };
+
+    (globalThis as any).indexedDB = {
+      open: () => {
+        const req: any = { result: fakeDb, onupgradeneeded: null, onsuccess: null, onerror: null };
+        queueMicrotask(() => req.onsuccess?.());
+        return req;
+      },
+    };
+
+    try {
+      // 1. Malformed metadata (missing maps array) must be auto-cleared instead of throwing
+      store.set('active-archive', { meta: { sourceName: 'broken.zip' }, chunkCount: 1 });
+      store.set('active-archive:chunk:0', new Uint8Array([1, 2, 3]).buffer);
+      const engine = new XashClassicEngine();
+      const logs: string[] = [];
+      engine.onLog((l) => logs.push(l));
+
+      expect(await engine.loadAssetsFromCache()).toBeNull();
+      expect(store.size).toBe(0);
+
+      // 2. QuotaExceededError on metadata write after chunk 0 succeeds must clear orphaned chunk 0
+      failOnPutKey = 'active-archive';
+      const syntheticFile = {
+        name: 'de_dust2.bsp',
+        webkitRelativePath: 'cstrike/maps/de_dust2.bsp',
+        arrayBuffer: async () => new Uint8Array([1, 2, 3, 4]).buffer,
+      } as unknown as File;
+      await engine.loadAssetsFromDirectoryFiles([syntheticFile]);
+      await new Promise((r) => setTimeout(r, 120));
+
+      expect(store.size).toBe(0);
+      expect(logs.some((l) => l.includes('QuotaExceededError') && l.includes('clearing partial cache'))).toBe(
+        true
+      );
+    } finally {
+      (globalThis as any).indexedDB = origIdb;
+    }
+  });
+
+  it('falls back to Range GET when HEAD returns 405 and rejects 0-byte local archives', async () => {
+    const origFetch = globalThis.fetch;
+    const calls: Array<{ method: string; range?: string | null }> = [];
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const method = (init?.method ?? 'GET').toUpperCase();
+      const range =
+        init?.headers && !Array.isArray(init.headers)
+          ? (init.headers as Record<string, string>).Range ?? null
+          : null;
+      calls.push({ method, range });
+
+      if (method === 'HEAD') {
+        return new Response(null, { status: 405 });
+      }
+      return new Response(new Uint8Array([80, 75, 3, 4]), {
+        status: 206,
+        headers: { 'content-type': 'application/zip', 'content-length': '4' },
+      });
+    }) as typeof fetch;
+
+    try {
+      const engine = new XashClassicEngine();
+      const ok = await engine.probeLocalArchive('game-assets/valve.zip', 'http://127.0.0.1:4174/');
+      expect(ok).toBe(true);
+      expect(calls).toEqual([
+        { method: 'HEAD', range: null },
+        { method: 'GET', range: 'bytes=0-3' },
+      ]);
+
+      // Empty 0-byte HEAD response must report NOT FOUND
+      globalThis.fetch = (async () =>
+        new Response(null, {
+          status: 200,
+          headers: { 'content-type': 'application/zip', 'content-length': '0' },
+        })) as typeof fetch;
+      expect(await engine.probeLocalArchive('game-assets/valve.zip', 'http://127.0.0.1:4174/')).toBe(
+        false
+      );
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
 });
