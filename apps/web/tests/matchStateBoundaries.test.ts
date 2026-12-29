@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { PlayerInputState } from '@cs16/shared';
 import { BasicPhysicsEngine } from '../src/engine/mapAndPhysics';
+import { BotBrainManager } from '../src/gameplay/botAi';
 import { MatchEngine } from '../src/gameplay/matchEngine';
 
 const noopCallbacks = {
@@ -235,5 +236,106 @@ describe('MatchEngine state-machine boundary fixes', () => {
     expect(snap.bomb.defuseProgress).toBe(0);
     expect(snap.killFeed[0]?.killerName).toBe('Bomb');
     expect(snap.killFeed[0]?.weaponId).toBe('c4');
+  });
+
+  it('requires vertical proximity (dy <= 2.2) to pick up dropped C4 and clears transient HUD markers on round reset', () => {
+    const physics = new BasicPhysicsEngine();
+    const engine = new MatchEngine(physics);
+    engine.startMatch({ playerTeam: 'T', botsPerTeam: 1, maxRounds: 4, freezeTimeSec: 0.05 });
+    engine.tick(0.1, makeInput(), noopCallbacks);
+
+    const snap = engine.getSnapshot();
+    const player = snap.actors.find((a) => a.isPlayer)!;
+    const ctBot = snap.actors.find((a) => a.team === 'CT')!;
+
+    // Drop C4 on elevated deck (y = 3.0) and stand directly underneath at y = 0
+    delete player.weapons[4];
+    snap.bomb.carrierId = null;
+    snap.bomb.droppedPosition = { x: 10, y: 3.0, z: -10 };
+    player.position = { x: 10, y: 0, z: -10 };
+    engine.tick(0.05, makeInput(), noopCallbacks);
+    expect(snap.bomb.carrierId).toBeNull();
+    expect(snap.bomb.droppedPosition).not.toBeNull();
+
+    // Move onto same elevation (dy = 0.5) -> C4 is picked up
+    player.position = { x: 10, y: 2.5, z: -10 };
+    engine.tick(0.05, makeInput(), noopCallbacks);
+    expect(snap.bomb.carrierId).toBe(player.id);
+    expect(snap.bomb.droppedPosition).toBeNull();
+
+    // Seed stale hitMarker/damageIndicator and finish round 1 -> round 2 must reset them
+    snap.hitMarkerUntil = 999;
+    snap.hitMarkerHeadshot = true;
+    snap.damageIndicatorAngle = 1.2;
+    snap.damageIndicatorUntil = 999;
+    ctBot.alive = false;
+    ctBot.hp = 0;
+    engine.tick(0.1, makeInput(), noopCallbacks);
+    expect(snap.phase).toBe('ROUND_END');
+    engine.tick(5.1, makeInput(), noopCallbacks);
+
+    expect(snap.roundNumber).toBe(2);
+    expect(snap.phase).toBe('FREEZE');
+    expect(snap.hitMarkerUntil).toBe(0);
+    expect(snap.hitMarkerHeadshot).toBe(false);
+    expect(snap.damageIndicatorAngle).toBeNull();
+    expect(snap.damageIndicatorUntil).toBe(0);
+  });
+
+  it('blocks pause menu during LOBBY/MATCH_END and avoids false bot anti-stuck trigger on round 2+', () => {
+    const physics = new BasicPhysicsEngine();
+    const engine = new MatchEngine(physics);
+
+    // Pause menu must not open in LOBBY
+    engine.setPauseMenuOpen(true);
+    expect(engine.getSnapshot().pauseMenuOpen).toBe(false);
+
+    // Run a 1-round match into MATCH_END with scoreboard open
+    engine.startMatch({ playerTeam: 'CT', botsPerTeam: 1, maxRounds: 1, freezeTimeSec: 0.05 });
+    engine.tick(0.1, makeInput(), noopCallbacks);
+    engine.setScoreboardOpen(true);
+    for (const a of engine.getSnapshot().actors) {
+      if (a.team === 'T') {
+        a.alive = false;
+        a.hp = 0;
+      }
+    }
+    engine.tick(0.1, makeInput(), noopCallbacks);
+    engine.tick(5.1, makeInput(), noopCallbacks);
+
+    expect(engine.getSnapshot().phase).toBe('MATCH_END');
+    expect(engine.getSnapshot().scoreboardOpen).toBe(false);
+    engine.setPauseMenuOpen(true);
+    expect(engine.getSnapshot().pauseMenuOpen).toBe(false);
+
+    // BotBrainManager: first tick of round 2 at high nowSec (e.g., 120s) must NOT immediately trigger unstick
+    const brain = new BotBrainManager();
+    engine.startMatch({ playerTeam: 'CT', botsPerTeam: 2, maxRounds: 4, freezeTimeSec: 0.05 });
+    const actors = engine.getSnapshot().actors;
+    const tBot = actors.find((a) => a.team === 'T' && !a.isPlayer)!;
+    brain.resetForRound(2, actors, physics.getMap());
+
+    const input = brain.decideBotInput(tBot, {
+      phase: 'LIVE',
+      roundNumber: 2,
+      difficulty: 'normal',
+      nowSec: 120,
+      dt: 0.05,
+      actors,
+      bomb: engine.getSnapshot().bomb,
+      smokes: [],
+      physics,
+      map: physics.getMap(),
+      buyCallbacks: {
+        buyWeaponForActor: () => false,
+        buyEquipmentForActor: () => false,
+        selectSlotForActor: () => {},
+      },
+    });
+    const mem = (brain as unknown as { memories: Map<string, { unstickUntil: number; stuckCheckAt: number; nextGrenadeAt: number }> }).memories.get(tBot.id)!;
+    expect(mem.unstickUntil).toBe(0);
+    expect(mem.stuckCheckAt).toBeGreaterThan(120);
+    expect(mem.nextGrenadeAt).toBeGreaterThan(120);
+    expect(input.jump).toBe(false);
   });
 });

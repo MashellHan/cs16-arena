@@ -189,6 +189,7 @@ export class BotBrainManager {
   resetForRound(roundNumber: number, actors: ActorState[], map: MapDefinition): void {
     this.lastRoundConfigured = roundNumber;
     this.roundTAttackSite = Math.random() < 0.54 ? 'A' : 'B';
+    this.memories.clear();
 
     const ctBots = actors.filter((a) => !a.isPlayer && a.team === 'CT');
     const tBots = actors.filter((a) => !a.isPlayer && a.team === 'T');
@@ -262,10 +263,10 @@ export class BotBrainManager {
       strafeDir: Math.random() < 0.5 ? 1 : -1,
       nextStrafeSwitchAt: 0,
       stuckCheckPos: { ...bot.position },
-      stuckCheckAt: 0,
+      stuckCheckAt: -1,
       unstickUntil: 0,
       unstickStrafe: 1,
-      nextGrenadeAt: 6 + Math.random() * 6,
+      nextGrenadeAt: -1,
       damagedByActorId: null,
       damagedAt: -10,
     };
@@ -465,6 +466,15 @@ export class BotBrainManager {
     let reload = false;
     let desiredYaw = bot.yaw;
     let desiredPitch = 0;
+
+    // Anchor per-round timers to the live simulation clock on the first active tick of a round
+    if (mem.stuckCheckAt < 0) {
+      mem.stuckCheckPos = { ...bot.position };
+      mem.stuckCheckAt = now + 0.85;
+    }
+    if (mem.nextGrenadeAt < 0) {
+      mem.nextGrenadeAt = now + 6 + Math.random() * 6;
+    }
 
     // Anti-stuck check
     if (now >= mem.stuckCheckAt) {
