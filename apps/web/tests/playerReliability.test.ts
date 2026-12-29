@@ -140,7 +140,9 @@ describe('SynthAudioEngine unlock & mute reliability', () => {
     };
 
     (globalThis as any).window = {
-      AudioContext: vi.fn(() => fakeCtx),
+      AudioContext: vi.fn(function () {
+        return fakeCtx;
+      }),
     };
 
     const audio = new SynthAudioEngine();
