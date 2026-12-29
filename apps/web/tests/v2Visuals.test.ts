@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
-import { WEAPON_SPECS, WeaponId } from '@cs16/shared';
+import { ActorState, WEAPON_SPECS, WeaponId } from '@cs16/shared';
 import { FirstPersonViewmodel, buildThirdPersonWeaponMesh } from '../src/engine/viewmodel';
+import { createCharacterRig, updateCharacterRig } from '../src/engine/characterRig';
 import { DUST_ARENA_MAP } from '../src/engine/dustMap';
 import { disposeTransientObject } from '../src/engine/renderer';
 
@@ -73,5 +74,74 @@ describe('V2 Visual Fidelity & Asset Contracts', () => {
 
     sharedGeo.dispose();
     sharedMat.dispose();
+  });
+
+  it('disposes old weapon geometry on FirstPersonViewmodel & CharacterRig swaps', () => {
+    const vm = new FirstPersonViewmodel();
+    vm.setWeapon('ak47', false);
+    const akMeshes: THREE.Mesh[] = [];
+    vm.root.traverse((c) => {
+      if (c instanceof THREE.Mesh && c.geometry) akMeshes.push(c);
+    });
+    expect(akMeshes.length).toBeGreaterThan(3);
+    const vmDisposeSpies = akMeshes.slice(-3).map((m) => vi.spyOn(m.geometry, 'dispose'));
+
+    // Switching weapon must dispose previous weapon group's geometries
+    vm.setWeapon('m4a1', true);
+    for (const spy of vmDisposeSpies) {
+      expect(spy).toHaveBeenCalledTimes(1);
+    }
+    vm.dispose();
+
+    // CharacterRig third-person weapon swap disposes old weapon meshes
+    const rig = createCharacterRig('CT');
+    const actor: ActorState = {
+      id: 'ct_bot_1',
+      name: 'CT Bot 1',
+      team: 'CT',
+      isPlayer: false,
+      alive: true,
+      hp: 100,
+      armor: 0,
+      hasHelmet: false,
+      hasDefuseKit: false,
+      money: 800,
+      kills: 0,
+      deaths: 0,
+      assists: 0,
+      position: { x: 0, y: 0, z: 0 },
+      velocity: { x: 0, y: 0, z: 0 },
+      yaw: 0,
+      pitch: 0,
+      crouching: false,
+      grounded: true,
+      activeSlot: 1,
+      previousSlot: 2,
+      weapons: {
+        1: { id: 'm4a1', ammoInMag: 30, ammoReserve: 90 },
+        2: { id: 'usp', ammoInMag: 12, ammoReserve: 100 },
+      },
+      reloadingUntil: 0,
+      nextFireAt: 0,
+      scopeLevel: 0,
+      flashBlindUntil: 0,
+      recoilShots: 0,
+      lastShotAt: 0,
+    };
+
+    updateCharacterRig(rig, actor, 1 / 60);
+    expect(rig.weaponMesh).toBeDefined();
+    const oldRigWeaponMeshes: THREE.Mesh[] = [];
+    rig.weaponMesh!.traverse((c) => {
+      if (c instanceof THREE.Mesh) oldRigWeaponMeshes.push(c);
+    });
+    expect(oldRigWeaponMeshes.length).toBeGreaterThan(0);
+    const rigGeoSpies = oldRigWeaponMeshes.map((m) => vi.spyOn(m.geometry, 'dispose'));
+
+    actor.activeSlot = 2;
+    updateCharacterRig(rig, actor, 1 / 60);
+    for (const spy of rigGeoSpies) {
+      expect(spy).toHaveBeenCalledTimes(1);
+    }
   });
 });

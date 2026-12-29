@@ -28,6 +28,14 @@ export interface EjectShellEvent {
   velocity: THREE.Vector3;
 }
 
+function disposeGroupGeometry(group: THREE.Object3D): void {
+  group.traverse((child) => {
+    if (child instanceof THREE.Mesh && child.geometry) {
+      child.geometry.dispose();
+    }
+  });
+}
+
 export class FirstPersonViewmodel {
   readonly root = new THREE.Group();
   private weaponAnchor = new THREE.Group();
@@ -192,6 +200,7 @@ export class FirstPersonViewmodel {
       this.silenced = silenced;
       if (this.currentGroup) {
         this.weaponAnchor.remove(this.currentGroup);
+        disposeGroupGeometry(this.currentGroup);
         this.currentGroup = null;
       }
       this.silencerMesh = null;
@@ -316,6 +325,32 @@ export class FirstPersonViewmodel {
 
   getEjectPortPosition(): THREE.Vector3 {
     return this.ejectLocalPos.clone().add(this.weaponAnchor.position);
+  }
+
+  dispose(): void {
+    if (this.currentGroup) {
+      this.weaponAnchor.remove(this.currentGroup);
+      disposeGroupGeometry(this.currentGroup);
+      this.currentGroup = null;
+    }
+    disposeGroupGeometry(this.muzzleFlash);
+    const mats: THREE.Material[] = [
+      this.gunmetalMat,
+      this.darkSteelMat,
+      this.chromeMat,
+      this.polymerMat,
+      this.woodMat,
+      this.oliveChassisMat,
+      this.sleeveMat,
+      this.cuffMat,
+      this.gloveMat,
+      this.knuckleMat,
+      this.skinMat,
+      this.brassMat,
+      this.sightDotMat,
+      this.scopeGlassMat,
+    ];
+    for (const m of mats) m.dispose();
   }
 
   private addArticulatedFingers(

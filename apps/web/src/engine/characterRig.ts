@@ -226,6 +226,26 @@ export function createCharacterRig(team: Team): CharacterRigInstance {
   };
 }
 
+export function disposeObjectTree(obj: THREE.Object3D): void {
+  const disposedGeos = new Set<THREE.BufferGeometry>();
+  const disposedMats = new Set<THREE.Material>();
+  obj.traverse((child) => {
+    if (child instanceof THREE.Mesh) {
+      if (child.geometry && !disposedGeos.has(child.geometry)) {
+        child.geometry.dispose();
+        disposedGeos.add(child.geometry);
+      }
+      const mats = Array.isArray(child.material) ? child.material : [child.material];
+      for (const m of mats) {
+        if (m && !disposedMats.has(m)) {
+          m.dispose();
+          disposedMats.add(m);
+        }
+      }
+    }
+  });
+}
+
 export function updateCharacterRig(
   rig: CharacterRigInstance,
   actor: ActorState,
@@ -240,6 +260,7 @@ export function updateCharacterRig(
     rig.weaponId = wId;
     if (rig.weaponMesh) {
       rig.armR.remove(rig.weaponMesh);
+      disposeObjectTree(rig.weaponMesh);
       rig.weaponMesh = undefined;
     }
     if (wId) {

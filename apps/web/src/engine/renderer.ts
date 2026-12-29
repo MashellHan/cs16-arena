@@ -133,6 +133,7 @@ export class ArenaRenderer {
   // Player tracking
   private lastFrameTime = performance.now();
   private smoothEyeHeight = 1.65;
+  private playerId = 'player';
   private playerPos = new THREE.Vector3(0, 1.65, 0);
   private playerForward = new THREE.Vector3(0, 0, -1);
   private lastTrackedAmmo: number | null = null;
@@ -454,10 +455,12 @@ export class ArenaRenderer {
     const normal = new THREE.Vector3(fx.normal.x, fx.normal.y, fx.normal.z).normalize();
 
     if (fx.kind === 'muzzle') {
-      const res = this.viewmodel.triggerFire();
-      if (res.shouldEjectShell && fx.position) {
-        const distToCam = pos.distanceTo(this.playerPos);
-        if (distToCam < 1.8) {
+      const isPlayerMuzzle = fx.actorId
+        ? fx.actorId === this.playerId
+        : pos.distanceTo(this.playerPos) < 1.8;
+      if (isPlayerMuzzle) {
+        const res = this.viewmodel.triggerFire();
+        if (res.shouldEjectShell && fx.position) {
           this.spawnShellCasing();
         }
       }
@@ -656,6 +659,7 @@ export class ArenaRenderer {
 
     const player = actors.find((a) => a.id === playerId) ?? actors.find((a) => a.isPlayer);
     if (player) {
+      this.playerId = player.id;
       const targetEye = player.crouching ? 1.15 : 1.65;
       this.smoothEyeHeight = THREE.MathUtils.lerp(this.smoothEyeHeight, targetEye, 0.28);
       this.camera.position.set(
@@ -737,6 +741,7 @@ export class ArenaRenderer {
     for (const [id, rig] of this.actorRigs) {
       if (!seenIds.has(id)) {
         this.scene.remove(rig.root);
+        disposeTransientObject(rig.root, this.sharedGeos, this.sharedMats);
         this.actorRigs.delete(id);
       }
     }
@@ -899,6 +904,30 @@ export class ArenaRenderer {
 
   dispose(): void {
     window.removeEventListener('resize', this.handleResize);
+    for (const [, rig] of this.actorRigs) {
+      this.scene.remove(rig.root);
+      disposeTransientObject(rig.root, this.sharedGeos, this.sharedMats);
+    }
+    this.actorRigs.clear();
+    for (const [, mesh] of this.grenadeMeshes) {
+      this.scene.remove(mesh);
+      disposeTransientObject(mesh, this.sharedGeos, this.sharedMats);
+    }
+    this.grenadeMeshes.clear();
+    for (const [, group] of this.smokeGroups) {
+      this.scene.remove(group);
+      disposeTransientObject(group, this.sharedGeos, this.sharedMats);
+    }
+    this.smokeGroups.clear();
+    for (const fx of this.fxList) {
+      if (fx.inVmScene) this.vmScene.remove(fx.obj);
+      else this.scene.remove(fx.obj);
+      disposeTransientObject(fx.obj, this.sharedGeos, this.sharedMats);
+    }
+    this.fxList = [];
+    this.viewmodel.dispose();
+    this.shellGeo.dispose();
+    this.shellMat.dispose();
     if (this.overlayEl && this.overlayEl.parentElement) {
       this.overlayEl.parentElement.removeChild(this.overlayEl);
     }
