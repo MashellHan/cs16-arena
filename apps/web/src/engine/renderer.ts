@@ -9,6 +9,7 @@ import {
 } from '@cs16/shared';
 import {
   buildProceduralTextures,
+  disposeMaterialTextureSet,
   MaterialTextureSet,
   PbrTexturePair,
 } from './proceduralTextures';
@@ -29,6 +30,24 @@ interface TransientFx {
   kind: 'tracer' | 'spark' | 'blood' | 'decal' | 'explosion' | 'light' | 'shell';
   initialScale?: number;
   inVmScene?: boolean;
+}
+
+export const MAX_TRANSIENT_FX = 220;
+
+export function enforceFxBudget<T>(
+  list: T[],
+  maxItems: number,
+  onEvict: (item: T) => void
+): number {
+  let evicted = 0;
+  while (list.length >= maxItems && list.length > 0) {
+    const oldest = list.shift();
+    if (oldest !== undefined) {
+      onEvict(oldest);
+      evicted++;
+    }
+  }
+  return evicted;
 }
 
 export function disposeTransientObject(
@@ -98,6 +117,8 @@ export class ArenaRenderer {
   private camera: THREE.PerspectiveCamera;
   private renderer: THREE.WebGLRenderer;
   private textures: MaterialTextureSet;
+  private envRenderTarget: THREE.WebGLRenderTarget | null = null;
+  private ownedTextures = new Set<THREE.Texture>();
 
   // Viewmodel pass (prevents any wall clipping)
   private vmScene: THREE.Scene;
@@ -207,10 +228,12 @@ export class ArenaRenderer {
       envGround.position.y = -4;
       envScene.add(envSky, envGround);
       const envRT = pmrem.fromScene(envScene, 0.04);
+      this.envRenderTarget = envRT;
       this.scene.environment = envRT.texture;
       this.scene.environmentIntensity = 0.45;
       this.vmScene.environment = envRT.texture;
       this.vmScene.environmentIntensity = 0.95;
+      disposeTransientObject(envScene);
       pmrem.dispose();
     } catch {
       // Fallback gracefully in minimal headless GL contexts
@@ -254,9 +277,11 @@ export class ArenaRenderer {
     const groundMap = this.textures.sand.map.clone();
     groundMap.needsUpdate = true;
     groundMap.repeat.set(34, 36);
+    this.ownedTextures.add(groundMap);
     const groundNorm = this.textures.sand.normalMap.clone();
     groundNorm.needsUpdate = true;
     groundNorm.repeat.set(34, 36);
+    this.ownedTextures.add(groundNorm);
 
     const ground = new THREE.Mesh(
       new THREE.PlaneGeometry(144, 154),
@@ -361,6 +386,10 @@ export class ArenaRenderer {
         metalness,
         tint
       );
+      for (const m of materials) {
+        if (m.map) this.ownedTextures.add(m.map);
+        if (m.normalMap) this.ownedTextures.add(m.normalMap);
+      }
       const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), materials);
       mesh.position.set(
         (box.minX + box.maxX) / 2,
@@ -429,13 +458,23 @@ export class ArenaRenderer {
     this.renderer.setSize(w, h);
   };
 
+  private pushTransientFx(fx: TransientFx): void {
+    enforceFxBudget(this.fxList, MAX_TRANSIENT_FX, (evicted) => {
+      if (evicted.inVmScene) this.vmScene.remove(evicted.obj);
+      else this.scene.remove(evicted.obj);
+      disposeTransientObject(evicted.obj, this.sharedGeos, this.sharedMats);
+      if (evicted.kind === 'decal') this.decalCount = Math.max(0, this.decalCount - 1);
+    });
+    this.fxList.push(fx);
+  }
+
   private spawnShellCasing(): void {
     const shell = new THREE.Mesh(this.shellGeo, this.shellMat);
     const port = this.viewmodel.getEjectPortPosition();
     shell.position.copy(port);
     shell.rotation.set(Math.random() * Math.PI, Math.random() * Math.PI, Math.random() * Math.PI);
     this.vmScene.add(shell);
-    this.fxList.push({
+    this.pushTransientFx({
       obj: shell,
       vel: new THREE.Vector3(
         0.55 + Math.random() * 0.35,
@@ -467,7 +506,7 @@ export class ArenaRenderer {
       const light = new THREE.PointLight(0xffb84d, 2.5, 7);
       light.position.copy(pos);
       this.scene.add(light);
-      this.fxList.push({ obj: light, age: 0, maxAge: 0.05, kind: 'light' });
+      this.pushTransientFx({ obj: light, age: 0, maxAge: 0.05, kind: 'light' });
       return;
     }
 
@@ -493,7 +532,7 @@ export class ArenaRenderer {
         beam.position.copy(start).addScaledVector(diff.normalize(), segLen * 0.5);
         beam.lookAt(pos);
         this.scene.add(beam);
-        this.fxList.push({ obj: beam, age: 0, maxAge: 0.075, kind: 'tracer' });
+        this.pushTransientFx({ obj: beam, age: 0, maxAge: 0.075, kind: 'tracer' });
       }
       return;
     }
@@ -515,7 +554,7 @@ export class ArenaRenderer {
         decal.lookAt(pos.clone().add(normal));
         this.scene.add(decal);
         this.decalCount++;
-        this.fxList.push({ obj: decal, age: 0, maxAge: 14, kind: 'decal' });
+        this.pushTransientFx({ obj: decal, age: 0, maxAge: 14, kind: 'decal' });
       }
 
       for (let i = 0; i < 6; i++) {
@@ -539,7 +578,7 @@ export class ArenaRenderer {
             )
           );
         this.scene.add(spark);
-        this.fxList.push({ obj: spark, vel, age: 0, maxAge: 0.28, kind: 'spark' });
+        this.pushTransientFx({ obj: spark, vel, age: 0, maxAge: 0.28, kind: 'spark' });
       }
       return;
     }
@@ -567,7 +606,7 @@ export class ArenaRenderer {
           (Math.random() - 0.5) * 3.8
         );
         this.scene.add(p);
-        this.fxList.push({ obj: p, vel, age: 0, maxAge: 0.42, kind: 'blood' });
+        this.pushTransientFx({ obj: p, vel, age: 0, maxAge: 0.42, kind: 'blood' });
       }
       return;
     }
@@ -579,7 +618,7 @@ export class ArenaRenderer {
       );
       fireball.position.copy(pos);
       this.scene.add(fireball);
-      this.fxList.push({
+      this.pushTransientFx({
         obj: fireball,
         age: 0,
         maxAge: 0.55,
@@ -590,7 +629,7 @@ export class ArenaRenderer {
       const light = new THREE.PointLight(0xff8424, 6, 18);
       light.position.copy(pos).add(new THREE.Vector3(0, 0.8, 0));
       this.scene.add(light);
-      this.fxList.push({ obj: light, age: 0, maxAge: 0.35, kind: 'light' });
+      this.pushTransientFx({ obj: light, age: 0, maxAge: 0.35, kind: 'light' });
 
       for (let i = 0; i < 16; i++) {
         const debris = new THREE.Mesh(
@@ -608,7 +647,7 @@ export class ArenaRenderer {
           (Math.random() - 0.5) * 10
         );
         this.scene.add(debris);
-        this.fxList.push({ obj: debris, vel, age: 0, maxAge: 0.75, kind: 'spark' });
+        this.pushTransientFx({ obj: debris, vel, age: 0, maxAge: 0.75, kind: 'spark' });
       }
       return;
     }
@@ -620,7 +659,7 @@ export class ArenaRenderer {
       );
       flashSphere.position.copy(pos);
       this.scene.add(flashSphere);
-      this.fxList.push({
+      this.pushTransientFx({
         obj: flashSphere,
         age: 0,
         maxAge: 0.25,
@@ -928,6 +967,16 @@ export class ArenaRenderer {
     this.viewmodel.dispose();
     this.shellGeo.dispose();
     this.shellMat.dispose();
+    disposeTransientObject(this.scene, this.sharedGeos, this.sharedMats);
+    for (const tex of this.ownedTextures) {
+      tex.dispose();
+    }
+    this.ownedTextures.clear();
+    if (this.envRenderTarget) {
+      this.envRenderTarget.dispose();
+      this.envRenderTarget = null;
+    }
+    disposeMaterialTextureSet(this.textures);
     if (this.overlayEl && this.overlayEl.parentElement) {
       this.overlayEl.parentElement.removeChild(this.overlayEl);
     }
