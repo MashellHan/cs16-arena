@@ -4,6 +4,7 @@ import {
   groupMapsByMission,
   pickDefaultMap,
 } from '../../web-classic/src/ui/mapCatalog';
+import { resolveClassicShortcutAction } from '../../web-classic/src/ui/launcherUi';
 import {
   normalizeGameAssetPath,
   collectMapsAndMeta,
@@ -461,5 +462,35 @@ describe('web-classic offline asset path & map catalog regression suite', () => 
     } finally {
       globalThis.fetch = origFetch;
     }
+  });
+
+  it('isolates text-input typing from global F8 shortcut while allowing Escape to close drawers and strips empty/null exec commands', () => {
+    // While focused in INPUT, F8 is ignored so typing is undisturbed, but Escape still closes drawers
+    expect(
+      resolveClassicShortcutAction('F8', 'INPUT', { isRunning: true, drawerOpen: true })
+    ).toBe('ignore');
+    expect(
+      resolveClassicShortcutAction('Escape', 'INPUT', { isRunning: true, drawerOpen: true })
+    ).toBe('close_drawer');
+    expect(
+      resolveClassicShortcutAction('F8', 'CANVAS', { isRunning: true, drawerOpen: false })
+    ).toBe('toggle_topbar');
+    expect(
+      resolveClassicShortcutAction('F8', 'CANVAS', { isRunning: false, drawerOpen: false })
+    ).toBe('ignore');
+
+    const engine = new XashClassicEngine();
+    const sent: string[] = [];
+    (engine as unknown as { xash: { exited: boolean; Cmd_ExecuteString: (cmd: string) => void } }).xash = {
+      exited: false,
+      Cmd_ExecuteString: (cmd: string) => {
+        sent.push(cmd);
+      },
+    };
+
+    engine.exec('   ');
+    engine.exec('\0');
+    engine.exec('  sv_restart 1\0 ');
+    expect(sent).toEqual(['sv_restart 1']);
   });
 });

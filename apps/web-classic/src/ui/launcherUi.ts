@@ -115,6 +115,25 @@ async function collectDroppedFiles(dt: DataTransfer): Promise<{ zipFile: File | 
   return { zipFile: zip, dirFiles: files };
 }
 
+export function resolveClassicShortcutAction(
+  code: string,
+  targetTagName: string | null,
+  ctx: { isRunning: boolean; drawerOpen: boolean }
+): 'toggle_topbar' | 'close_drawer' | 'ignore' {
+  const isTextInput =
+    targetTagName === 'INPUT' || targetTagName === 'TEXTAREA' || targetTagName === 'SELECT';
+  if (code === 'Escape' && ctx.drawerOpen) {
+    return 'close_drawer';
+  }
+  if (isTextInput) {
+    return 'ignore';
+  }
+  if (code === 'F8' && ctx.isRunning) {
+    return 'toggle_topbar';
+  }
+  return 'ignore';
+}
+
 export function mountClassicApp(root: HTMLElement, engine: ClassicEnginePort): () => void {
   const state: LauncherState = {
     assetsMeta: engine.getLoadedAssetsMeta(),
@@ -830,6 +849,8 @@ export function mountClassicApp(root: HTMLElement, engine: ClassicEnginePort): (
           state.assetsMeta = await engine.loadAssetsFromFile(zipFile);
         } else if (dirFiles.length > 0) {
           state.assetsMeta = await engine.loadAssetsFromDirectoryFiles(dirFiles);
+        } else {
+          throw new Error('未在拖入内容中检测到 valve.zip 或有效的 cstrike/valve 文件夹');
         }
         if (state.assetsMeta) {
           state.selectedMap = pickDefaultMap(state.assetsMeta.maps);
@@ -986,27 +1007,40 @@ export function mountClassicApp(root: HTMLElement, engine: ClassicEnginePort): (
     engine.restartRound(1);
   });
 
+  const closeDrawers = (): void => {
+    state.consoleOpen = false;
+    state.keybindsOpen = false;
+    renderViewState();
+    if (state.isRunning) {
+      consoleCmdInput.blur();
+      canvasEl.focus({ preventScroll: true });
+    }
+  };
+
   root.querySelector('#btn-ig-keybinds')?.addEventListener('click', () => {
     state.keybindsOpen = !state.keybindsOpen;
-    if (state.keybindsOpen) state.consoleOpen = false;
+    if (state.keybindsOpen) {
+      state.consoleOpen = false;
+      engine.exitPointerLock();
+    }
     renderViewState();
   });
 
   root.querySelector('#btn-ig-console')?.addEventListener('click', () => {
     state.consoleOpen = !state.consoleOpen;
-    if (state.consoleOpen) state.keybindsOpen = false;
+    if (state.consoleOpen) {
+      state.keybindsOpen = false;
+      engine.exitPointerLock();
+    }
     renderViewState();
+    if (state.consoleOpen) {
+      consoleCmdInput.focus();
+    }
   });
 
-  root.querySelector('#btn-close-console')?.addEventListener('click', () => {
-    state.consoleOpen = false;
-    renderViewState();
-  });
+  root.querySelector('#btn-close-console')?.addEventListener('click', closeDrawers);
 
-  root.querySelector('#btn-close-keybinds')?.addEventListener('click', () => {
-    state.keybindsOpen = false;
-    renderViewState();
-  });
+  root.querySelector('#btn-close-keybinds')?.addEventListener('click', closeDrawers);
 
   const sendCmd = () => {
     const cmd = consoleCmdInput.value.trim();
@@ -1018,7 +1052,27 @@ export function mountClassicApp(root: HTMLElement, engine: ClassicEnginePort): (
 
   root.querySelector('#btn-send-cmd')?.addEventListener('click', sendCmd);
   consoleCmdInput.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') sendCmd();
+    if (e.code === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      closeDrawers();
+      return;
+    }
+    // Keep console typing isolated from Emscripten/SDL2 global keyboard listeners
+    e.stopPropagation();
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      sendCmd();
+    }
+  });
+  consoleCmdInput.addEventListener('keyup', (e) => {
+    e.stopPropagation();
+  });
+  playerNameInput.addEventListener('keydown', (e) => {
+    e.stopPropagation();
+  });
+  playerNameInput.addEventListener('keyup', (e) => {
+    e.stopPropagation();
   });
 
   root.querySelector('#btn-ig-clear-cache')?.addEventListener('click', () => {
@@ -1047,16 +1101,21 @@ export function mountClassicApp(root: HTMLElement, engine: ClassicEnginePort): (
   });
 
   const onKeyDown = (e: KeyboardEvent) => {
-    if (e.code === 'F8' && state.isRunning) {
+    const rawTarget = e.target as unknown as { tagName?: unknown } | null;
+    const targetTag =
+      rawTarget && typeof rawTarget.tagName === 'string'
+        ? rawTarget.tagName.toUpperCase()
+        : null;
+    const action = resolveClassicShortcutAction(e.code, targetTag, {
+      isRunning: state.isRunning,
+      drawerOpen: state.consoleOpen || state.keybindsOpen,
+    });
+    if (action === 'toggle_topbar') {
       e.preventDefault();
       toggleCollapse();
-      return;
-    }
-    if (e.code === 'Escape' && (state.consoleOpen || state.keybindsOpen)) {
+    } else if (action === 'close_drawer') {
       e.preventDefault();
-      state.consoleOpen = false;
-      state.keybindsOpen = false;
-      renderViewState();
+      closeDrawers();
     }
   };
   const onPointerLockChange = () => updatePointerLockUi();
