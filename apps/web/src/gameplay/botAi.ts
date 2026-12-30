@@ -436,8 +436,9 @@ export class BotBrainManager {
     if (ctx.phase === 'BOMB_PLANTED' && ctx.bomb.planted && ctx.bomb.position && bot.team === 'CT') {
       const isDesignatedDefuser = this.isDesignatedDefuser(bot, ctx.actors, ctx.bomb);
       const dToBomb = distXZ(bot.position, ctx.bomb.position);
+      const dyToBomb = Math.abs(bot.position.y - ctx.bomb.position.y);
 
-      if (isDesignatedDefuser && dToBomb <= 2.35) {
+      if (isDesignatedDefuser && dToBomb <= 2.35 && dyToBomb <= 2.2) {
         const desperate = ctx.bomb.remainingSec < (bot.hasDefuseKit ? 6.5 : 11.5);
         const enemyClose = visibleEnemy !== null && distXZ(bot.position, visibleEnemy.position) < 14;
         if (!enemyClose || desperate || ctx.bomb.defusingActorId === bot.id) {
@@ -670,7 +671,7 @@ export class BotBrainManager {
       if (bot.activeSlot !== 2) ctx.buyCallbacks.selectSlotForActor(bot, 2);
       return;
     }
-    if (enemyDist < 4 && bot.activeSlot !== 3) {
+    if (bot.weapons[3] && bot.activeSlot !== 3) {
       ctx.buyCallbacks.selectSlotForActor(bot, 3);
     }
   }
@@ -990,6 +991,8 @@ export class BotBrainManager {
       if (
         pos.x >= site.minX &&
         pos.x <= site.maxX &&
+        pos.y >= site.minY &&
+        pos.y <= site.maxY &&
         pos.z >= site.minZ &&
         pos.z <= site.maxZ
       ) {
