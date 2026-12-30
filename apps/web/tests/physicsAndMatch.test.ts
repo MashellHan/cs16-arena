@@ -307,4 +307,131 @@ describe('Bot AI Navigation & Difficulty Sight Profiles', () => {
     expect(hardReacted.fire).toBe(true);
     expect(WEAPON_SPECS.ak47.damage).toBe(36);
   });
+
+  it('switches bot to knife when both firearms are empty and respects vertical bounds for C4 plant/defuse', () => {
+    const physics = new BasicPhysicsEngine();
+    const map = physics.getMap();
+    const brain = new BotBrainManager();
+    const siteA = map.bombSites.find((s) => s.id === 'A')!;
+
+    // 1. Out-of-ammo bot facing enemy at 18m (> 4m) must still pull knife (slot 3) to close distance
+    const ctBot = makeBot('ct_dry', 'CT', 0, -18, Math.PI);
+    ctBot.weapons[1] = { id: 'm4a1', ammoInMag: 0, ammoReserve: 0 };
+    ctBot.weapons[2] = { id: 'usp', ammoInMag: 0, ammoReserve: 0 };
+    ctBot.activeSlot = 1;
+    const tEnemy = makeBot('t_far', 'T', 0, 0, 0);
+    brain.resetForRound(1, [ctBot, tEnemy], map);
+
+    const dryInput = brain.decideBotInput(ctBot, {
+      phase: 'LIVE',
+      roundNumber: 1,
+      difficulty: 'normal',
+      nowSec: 4.0,
+      dt: 0.05,
+      actors: [ctBot, tEnemy],
+      bomb: {
+        carrierId: tEnemy.id,
+        droppedPosition: null,
+        planted: false,
+        site: null,
+        position: null,
+        plantedAt: 0,
+        fuseTimeSec: 40,
+        remainingSec: 40,
+        defusingActorId: null,
+        defuseProgress: 0,
+        plantingActorId: null,
+        plantProgress: 0,
+      },
+      smokes: [],
+      physics,
+      map,
+      buyCallbacks: {
+        buyWeaponForActor: () => false,
+        buyEquipmentForActor: () => false,
+        selectSlotForActor: (a, s) => {
+          a.activeSlot = s;
+        },
+      },
+    });
+    expect(ctBot.activeSlot).toBe(3);
+    expect(dryInput.forward).toBe(1);
+
+    // 2. CT bot vertically separated from planted C4 (dy = 4.0 > 2.2) must NOT lock into crouch-defuse
+    ctBot.position = { x: siteA.center.x, y: 5.6, z: siteA.center.z };
+    const defuseFarY = brain.decideBotInput(ctBot, {
+      phase: 'BOMB_PLANTED',
+      roundNumber: 1,
+      difficulty: 'normal',
+      nowSec: 5.0,
+      dt: 0.05,
+      actors: [ctBot, tEnemy],
+      bomb: {
+        carrierId: null,
+        droppedPosition: null,
+        planted: true,
+        site: 'A',
+        position: { ...siteA.center },
+        plantedAt: 4.0,
+        fuseTimeSec: 40,
+        remainingSec: 39,
+        defusingActorId: null,
+        defuseProgress: 0,
+        plantingActorId: null,
+        plantProgress: 0,
+      },
+      smokes: [],
+      physics,
+      map,
+      buyCallbacks: {
+        buyWeaponForActor: () => false,
+        buyEquipmentForActor: () => false,
+        selectSlotForActor: (a, s) => {
+          a.activeSlot = s;
+        },
+      },
+    });
+    expect(defuseFarY.use).toBe(false);
+
+    // 3. T carrier above Site A maxY (y = 6.5 > 5.5) must NOT attempt to crouch-plant in midair
+    const tCarrier = makeBot('t_carrier', 'T', siteA.center.x, siteA.center.z, 0);
+    tCarrier.position.y = 6.5;
+    tCarrier.weapons[4] = createWeaponInstance('c4');
+    tCarrier.activeSlot = 1;
+    ctBot.position = { x: -45, y: 0, z: -50 };
+    brain.resetForRound(1, [ctBot, tCarrier], map);
+    brain.decideBotInput(tCarrier, {
+      phase: 'LIVE',
+      roundNumber: 1,
+      difficulty: 'normal',
+      nowSec: 5.0,
+      dt: 0.05,
+      actors: [ctBot, tCarrier],
+      bomb: {
+        carrierId: tCarrier.id,
+        droppedPosition: null,
+        planted: false,
+        site: null,
+        position: null,
+        plantedAt: 0,
+        fuseTimeSec: 40,
+        remainingSec: 40,
+        defusingActorId: null,
+        defuseProgress: 0,
+        plantingActorId: null,
+        plantProgress: 0,
+      },
+      smokes: [],
+      physics,
+      map,
+      buyCallbacks: {
+        buyWeaponForActor: () => false,
+        buyEquipmentForActor: () => false,
+        selectSlotForActor: (a, s) => {
+          a.activeSlot = s;
+        },
+      },
+    });
+    expect(tCarrier.activeSlot).not.toBe(4);
+  });
 });
