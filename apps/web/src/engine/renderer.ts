@@ -5,6 +5,7 @@ import {
   ImpactEffect,
   MapDefinition,
   SmokeCloud,
+  WEAPON_SPECS,
   WeaponId,
 } from '@cs16/shared';
 import {
@@ -33,6 +34,11 @@ interface TransientFx {
 }
 
 export const MAX_TRANSIENT_FX = 220;
+
+export function computeReloadAnimDuration(weaponId: WeaponId | undefined): number {
+  const sec = weaponId ? WEAPON_SPECS[weaponId]?.reloadTimeSec : undefined;
+  return sec && Number.isFinite(sec) && sec > 0 ? sec : 2.2;
+}
 
 export function enforceFxBudget<T>(
   list: T[],
@@ -736,25 +742,24 @@ export class ArenaRenderer {
       this.lastTrackedShotAt = player.lastShotAt;
       this.lastTrackedNextFire = player.nextFireAt;
 
-      if (player.reloadingUntil > this.lastTrackedReloadUntil) {
-        this.reloadTimer = Math.min(
-          3.4,
-          Math.max(1.2, player.reloadingUntil - Math.max(this.lastTrackedReloadUntil, 0))
-        );
-      } else if (player.reloadingUntil === 0) {
+      if (!player.alive || player.reloadingUntil === 0) {
         this.reloadTimer = 0;
+      } else if (player.reloadingUntil !== this.lastTrackedReloadUntil) {
+        this.reloadTimer = computeReloadAnimDuration(activeWeapon?.id);
       }
-      this.lastTrackedReloadUntil = player.reloadingUntil;
+      this.lastTrackedReloadUntil = player.alive ? player.reloadingUntil : 0;
 
-      if (player.flashBlindUntil === 0) {
+      if (!player.alive || player.flashBlindUntil === 0) {
         this.flashRemaining = 0;
-      } else if (player.flashBlindUntil > this.lastTrackedFlashUntil) {
-        const delta = player.flashBlindUntil - Math.max(this.lastTrackedFlashUntil, 0);
-        if (delta > 0.05 && delta < 12) {
-          this.triggerFlashBlind(delta);
-        }
+        this.lastTrackedFlashUntil = 0;
+      } else if (player.flashBlindUntil !== this.lastTrackedFlashUntil) {
+        const delta =
+          this.lastTrackedFlashUntil > 0 && player.flashBlindUntil > this.lastTrackedFlashUntil
+            ? player.flashBlindUntil - this.lastTrackedFlashUntil
+            : 2.2;
+        this.triggerFlashBlind(delta);
+        this.lastTrackedFlashUntil = player.flashBlindUntil;
       }
-      this.lastTrackedFlashUntil = player.flashBlindUntil;
 
       if (!player.alive) {
         this.viewmodel.setWeapon(undefined);

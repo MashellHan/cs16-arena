@@ -81,24 +81,29 @@ export const HUD_CSS = `
   position: fixed;
   inset: 0;
   display: flex;
+  flex-direction: column;
   align-items: center;
-  justify-content: center;
-  overflow: hidden;
+  justify-content: flex-start;
+  padding: 20px 14px;
+  overflow-y: auto;
+  overflow-x: hidden;
   z-index: 50;
   background: #1c1f15;
 }
 .cs-cover-bg {
-  position: absolute;
+  position: fixed;
   inset: 0;
   width: 100%;
   height: 100%;
   z-index: 0;
+  pointer-events: none;
 }
 .cs-lobby-shell {
   position: relative;
   z-index: 2;
   width: 1020px;
   max-width: 96vw;
+  margin: auto 0;
   display: grid;
   grid-template-columns: 240px 1fr;
   gap: 24px;
@@ -668,6 +673,8 @@ export const HUD_CSS = `
   transform: translate(-50%, -50%);
   width: 820px;
   max-width: 96vw;
+  max-height: 92vh;
+  overflow-y: auto;
   display: none;
   z-index: 40;
 }
@@ -760,6 +767,8 @@ export const HUD_CSS = `
   transform: translate(-50%, -50%);
   width: 700px;
   max-width: 94vw;
+  max-height: 88vh;
+  overflow-y: auto;
   display: none;
   z-index: 35;
   background: rgba(20, 24, 18, 0.84);
@@ -814,6 +823,13 @@ export const HUD_CSS = `
 }
 
 @media (max-width: 960px) {
+  .cs-brand-header {
+    position: relative;
+    top: auto;
+    right: auto;
+    text-align: center;
+    margin-bottom: 12px;
+  }
   .cs-lobby-shell {
     grid-template-columns: 1fr;
   }
@@ -822,6 +838,10 @@ export const HUD_CSS = `
   }
   .cs-team-window-body {
     grid-template-columns: 1fr;
+  }
+  .cs-briefing-pane {
+    grid-template-columns: 1fr;
+    justify-items: center;
   }
   .cs-buy-body {
     grid-template-columns: 145px 1fr;
