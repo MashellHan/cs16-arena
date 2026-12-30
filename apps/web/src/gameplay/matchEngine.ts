@@ -469,7 +469,11 @@ export class MatchEngine implements GameplayPort {
     if (item === 'kevlarHelmet') {
       if (actor.armor >= 100 && actor.hasHelmet) return { ok: false, reason: 'Already owned' };
       const price =
-        actor.armor >= 100 ? 350 : BUY_EQUIPMENT_PRICES.kevlarHelmet;
+        actor.armor >= 100
+          ? 350
+          : actor.hasHelmet
+            ? BUY_EQUIPMENT_PRICES.kevlar
+            : BUY_EQUIPMENT_PRICES.kevlarHelmet;
       if (actor.money < price) return { ok: false, reason: 'Not enough money' };
       actor.money -= price;
       actor.armor = 100;
@@ -487,11 +491,18 @@ export class MatchEngine implements GameplayPort {
       return { ok: true };
     }
 
+    let refilled = false;
     for (const slot of [1, 2] as WeaponSlot[]) {
       const w = actor.weapons[slot];
-      if (w) w.ammoReserve = WEAPON_SPECS[w.id].reserveMax;
+      if (w) {
+        const maxReserve = WEAPON_SPECS[w.id].reserveMax;
+        if (w.ammoReserve < maxReserve) {
+          w.ammoReserve = maxReserve;
+          refilled = true;
+        }
+      }
     }
-    return { ok: true };
+    return refilled ? { ok: true } : { ok: false, reason: 'Ammo full' };
   }
 
   tick(
@@ -1281,6 +1292,8 @@ export class MatchEngine implements GameplayPort {
           (s) =>
             carrier.position.x >= s.minX &&
             carrier.position.x <= s.maxX &&
+            carrier.position.y >= s.minY &&
+            carrier.position.y <= s.maxY &&
             carrier.position.z >= s.minZ &&
             carrier.position.z <= s.maxZ
         );
@@ -1400,6 +1413,8 @@ export class MatchEngine implements GameplayPort {
       (s) =>
         bot.position.x >= s.minX &&
         bot.position.x <= s.maxX &&
+        bot.position.y >= s.minY &&
+        bot.position.y <= s.maxY &&
         bot.position.z >= s.minZ &&
         bot.position.z <= s.maxZ
     );
