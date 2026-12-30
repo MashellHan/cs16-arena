@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { InputController } from '../src/input/inputController';
 import { SynthAudioEngine } from '../src/audio/soundEngine';
+import { computeReloadAnimDuration } from '../src/engine/renderer';
+import { HUD_CSS } from '../src/ui/hudStyles';
 
 class FakeEventTarget {
   private listeners = new Map<string, Set<(ev: any) => void>>();
@@ -161,10 +163,26 @@ describe('SynthAudioEngine unlock & mute reliability', () => {
     expect(audio.isMuted()).toBe(false);
     expect(gainNode.gain.value).toBe(0.5);
 
+    // Non-finite master volume must be ignored instead of poisoning gain with NaN
+    audio.setMasterVolume(Number.NaN);
+    audio.setMasterVolume(Number.POSITIVE_INFINITY);
+    expect(gainNode.gain.value).toBe(0.5);
+
     // Second unlock succeeds cleanly
     await expect(audio.unlock()).resolves.toBeUndefined();
     expect(resumeMock).toHaveBeenCalledTimes(2);
 
     audio.dispose();
+  });
+
+  it('computes accurate weapon reload animation duration and enables vertical scrolling on short viewports', () => {
+    expect(computeReloadAnimDuration('glock')).toBe(2.1);
+    expect(computeReloadAnimDuration('awp')).toBe(3.3);
+    expect(computeReloadAnimDuration('knife')).toBe(2.2);
+    expect(computeReloadAnimDuration(undefined)).toBe(2.2);
+
+    expect(HUD_CSS).toContain('#cs-lobby');
+    expect(HUD_CSS).toContain('overflow-y: auto');
+    expect(HUD_CSS).toContain('max-height: 92vh');
   });
 });

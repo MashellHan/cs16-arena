@@ -54,6 +54,7 @@ export class SynthAudioEngine implements AudioPort {
   }
 
   setMasterVolume(volume: number): void {
+    if (!Number.isFinite(volume)) return;
     this.volume = Math.max(0, Math.min(1, volume));
     if (this.masterGain) {
       this.masterGain.gain.value = this.muted ? 0 : this.volume;
@@ -278,7 +279,8 @@ export class SynthAudioEngine implements AudioPort {
     listenerPos?: Vec3,
     listenerYaw?: number
   ): { gain: number; pan: number } {
-    const baseVol = event.volume ?? 0.85;
+    const rawVol = event.volume ?? 0.85;
+    const baseVol = Number.isFinite(rawVol) ? Math.max(0, Math.min(1.5, rawVol)) : 0.85;
     if (!event.position || !listenerPos) {
       return { gain: baseVol, pan: 0 };
     }
