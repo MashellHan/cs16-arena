@@ -1462,8 +1462,10 @@ export class XashClassicEngine implements ClassicEnginePort {
 
   exec(command: string): void {
     if (!this.xash || this.xash.exited) return;
+    const cleaned = command.replace(/\0/g, '').trim();
+    if (!cleaned) return;
     try {
-      this.xash.Cmd_ExecuteString(command);
+      this.xash.Cmd_ExecuteString(cleaned);
     } catch {
       // Ignore console errors when shutting down
     }
