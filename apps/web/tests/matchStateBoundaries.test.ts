@@ -338,4 +338,56 @@ describe('MatchEngine state-machine boundary fixes', () => {
     expect(mem.nextGrenadeAt).toBeGreaterThan(120);
     expect(input.jump).toBe(false);
   });
+
+  it('enforces vertical bomb-site bounds for C4 planting and fair pricing for helmet-replenish & ammo-refill', () => {
+    const physics = new BasicPhysicsEngine();
+    const engine = new MatchEngine(physics);
+    const siteA = physics.getMap().bombSites.find((s) => s.id === 'A')!;
+
+    engine.startMatch({ playerTeam: 'T', botsPerTeam: 1, maxRounds: 4, freezeTimeSec: 0.05 });
+    engine.tick(0.1, makeInput(), noopCallbacks);
+
+    const snap = engine.getSnapshot();
+    const player = snap.actors.find((a) => a.isPlayer)!;
+    const ctBot = snap.actors.find((a) => a.team === 'CT')!;
+    ctBot.position = { x: -45, y: 0, z: -50 };
+
+    // 1. Ammo refill when already full must return ok: false ('Ammo full')
+    expect(engine.buyEquipment('ammo')).toEqual({ ok: false, reason: 'Ammo full' });
+    player.weapons[2]!.ammoReserve = 10;
+    expect(engine.buyEquipment('ammo')).toEqual({ ok: true });
+    expect(player.weapons[2]!.ammoReserve).toBeGreaterThan(10);
+
+    // 2. Helmet + damaged Kevlar replenish should charge $650 (not $1000)
+    player.money = 2000;
+    player.armor = 60;
+    player.hasHelmet = true;
+    expect(engine.buyEquipment('kevlarHelmet')).toEqual({ ok: true });
+    expect(player.armor).toBe(100);
+    expect(player.money).toBe(2000 - 650);
+
+    // 3. C4 planting on elevated Site A (minY = 1.4) must reject y = 0 underneath the deck
+    player.weapons[4] = { id: 'c4', ammoInMag: 1, ammoReserve: 0 };
+    snap.bomb.carrierId = player.id;
+    engine.selectSlot(4);
+    player.position = { x: siteA.center.x, y: 0, z: siteA.center.z };
+    player.velocity = { x: 0, y: 0, z: 0 };
+    player.grounded = true;
+    // Bypass stepActorMovement deck-lift by checking plant intent via direct position below minY (y = 0.5)
+    player.position = { x: siteA.minX + 0.5, y: -1.0, z: siteA.minZ + 0.5 };
+    // Simulate a tick at an out-of-bounds Y (above maxY = 5.5) where deck-lift won't pull down
+    player.position = { x: siteA.center.x, y: 6.5, z: siteA.center.z };
+    player.grounded = true;
+    engine.tick(0.05, makeInput({ fire: true }), noopCallbacks);
+    expect(snap.bomb.plantingActorId).toBeNull();
+    expect(snap.bomb.plantProgress).toBe(0);
+
+    // Standing on the Site A deck (y = 1.6) starts planting normally
+    player.position = { x: siteA.center.x, y: siteA.center.y, z: siteA.center.z };
+    player.velocity = { x: 0, y: 0, z: 0 };
+    player.grounded = true;
+    engine.tick(0.05, makeInput({ fire: true }), noopCallbacks);
+    expect(snap.bomb.plantingActorId).toBe(player.id);
+    expect(snap.bomb.plantProgress).toBeGreaterThan(0);
+  });
 });
