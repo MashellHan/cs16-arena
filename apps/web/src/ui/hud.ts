@@ -325,6 +325,42 @@ function formatClock(sec: number): string {
   return `${m}:${rem < 10 ? '0' : ''}${rem}`;
 }
 
+export function getEffectiveBuyEntryPrice(
+  entry: { kind: 'weapon' | 'equipment'; price: number; equipId?: 'kevlar' | 'kevlarHelmet' | 'defuseKit' | 'ammo' },
+  player: Pick<ActorState, 'armor' | 'hasHelmet' | 'hasDefuseKit' | 'weapons'>
+): { price: number; disabledReason: string | null } {
+  if (entry.kind === 'equipment') {
+    if (entry.equipId === 'kevlar') {
+      if (player.armor >= 100) return { price: entry.price, disabledReason: 'FULL' };
+      return { price: entry.price, disabledReason: null };
+    }
+    if (entry.equipId === 'kevlarHelmet') {
+      if (player.armor >= 100 && player.hasHelmet) {
+        return { price: entry.price, disabledReason: 'OWNED' };
+      }
+      if (player.armor >= 100) {
+        return { price: 350, disabledReason: null };
+      }
+      if (player.hasHelmet) {
+        return { price: BUY_EQUIPMENT_PRICES.kevlar, disabledReason: null };
+      }
+      return { price: entry.price, disabledReason: null };
+    }
+    if (entry.equipId === 'defuseKit') {
+      if (player.hasDefuseKit) return { price: entry.price, disabledReason: 'OWNED' };
+      return { price: entry.price, disabledReason: null };
+    }
+    if (entry.equipId === 'ammo') {
+      const needsAmmo = ([1, 2] as WeaponSlot[]).some((slot) => {
+        const w = player.weapons[slot];
+        return Boolean(w && w.ammoReserve < WEAPON_SPECS[w.id].reserveMax);
+      });
+      return { price: 0, disabledReason: needsAmmo ? null : 'FULL' };
+    }
+  }
+  return { price: entry.price, disabledReason: null };
+}
+
 export class GameHud implements HudPort {
   private root: HTMLElement | null = null;
   private styleEl: HTMLStyleElement | null = null;
@@ -1151,6 +1187,8 @@ export class GameHud implements HudPort {
           (s) =>
             player.position.x >= s.minX &&
             player.position.x <= s.maxX &&
+            player.position.y >= s.minY &&
+            player.position.y <= s.maxY &&
             player.position.z >= s.minZ &&
             player.position.z <= s.maxZ
         );
@@ -1171,7 +1209,8 @@ export class GameHud implements HudPort {
           player.position.x - snapshot.bomb.position.x,
           player.position.z - snapshot.bomb.position.z
         );
-        if (d <= 2.8) {
+        const dy = Math.abs(player.position.y - snapshot.bomb.position.y);
+        if (d <= 2.8 && dy <= 2.2) {
           text = `Hold [E] to Defuse C4 (${player.hasDefuseKit ? '5s Kit' : '10s'})`;
         }
       }
@@ -1294,7 +1333,8 @@ export class GameHud implements HudPort {
     const moneyEl = this.root?.querySelector('#buy-money');
     if (moneyEl) moneyEl.textContent = `$ ${player.money}`;
 
-    const key = `${player.team}_${player.money}_${player.armor}_${player.hasHelmet}_${player.hasDefuseKit}_${this.selectedBuyCat}_${this.buyKeyStep}_${this.previewEntry.label}`;
+    const ammoKey = `${player.weapons[1]?.id ?? ''}:${player.weapons[1]?.ammoReserve ?? 0}|${player.weapons[2]?.id ?? ''}:${player.weapons[2]?.ammoReserve ?? 0}`;
+    const key = `${player.team}_${player.money}_${player.armor}_${player.hasHelmet}_${player.hasDefuseKit}_${ammoKey}_${this.selectedBuyCat}_${this.buyKeyStep}_${this.previewEntry.label}`;
     if (key === this.lastBuyRenderKey) return;
     this.lastBuyRenderKey = key;
 
@@ -1337,11 +1377,13 @@ export class GameHud implements HudPort {
 
     itemsEl.innerHTML = items
       .map((entry, idx) => {
-        const affordable = player.money >= entry.price;
+        const { price: effPrice, disabledReason } = getEffectiveBuyEntryPrice(entry, player);
+        const affordable = !disabledReason && player.money >= effPrice;
         const selected = this.previewEntry.label === entry.label;
+        const priceLabel = disabledReason ?? `$${effPrice}`;
         return `<button class="cs-vgui-btn cs-buy-item ${selected ? 'active' : ''}" data-bidx="${idx}" ${affordable ? '' : 'disabled'}>
           <span>[${idx + 1}] ${entry.label}</span>
-          <span class="cs-buy-price">$${entry.price}</span>
+          <span class="cs-buy-price">${priceLabel}</span>
         </button>`;
       })
       .join('');
@@ -1370,7 +1412,9 @@ export class GameHud implements HudPort {
     const previewEl = this.root?.querySelector('#buy-preview');
     if (!previewEl) return;
 
-    const affordable = player.money >= entry.price;
+    const { price: effPrice, disabledReason } = getEffectiveBuyEntryPrice(entry, player);
+    const affordable = !disabledReason && player.money >= effPrice;
+    const priceText = disabledReason ?? `$${effPrice}`;
     const barRow = (label: string, pct: number) =>
       pct > 0
         ? `<div class="cs-stat-row"><span class="cs-stat-label">${label}</span><div class="cs-stat-bar"><div class="cs-stat-fill" style="width:${pct}%"></div></div></div>`
@@ -1383,7 +1427,7 @@ export class GameHud implements HudPort {
         </div>
         <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:4px;">
           <strong style="color:#ffd15c;font-size:15px;">${entry.label}</strong>
-          <span style="color:${affordable ? '#6cd65c' : '#ff453a'};font-weight:700;">$${entry.price}</span>
+          <span style="color:${affordable ? '#6cd65c' : '#ff453a'};font-weight:700;">${priceText}</span>
         </div>
         <div style="font-size:11px;color:#9fad92;margin-bottom:10px;">${entry.caliber}</div>
         ${barRow('DAMAGE', entry.damagePct)}

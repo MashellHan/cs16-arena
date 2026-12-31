@@ -3,6 +3,7 @@ import { InputController } from '../src/input/inputController';
 import { SynthAudioEngine } from '../src/audio/soundEngine';
 import { computeReloadAnimDuration } from '../src/engine/renderer';
 import { HUD_CSS } from '../src/ui/hudStyles';
+import { getEffectiveBuyEntryPrice } from '../src/ui/hud';
 
 class FakeEventTarget {
   private listeners = new Map<string, Set<(ev: any) => void>>();
@@ -193,5 +194,55 @@ describe('SynthAudioEngine unlock & mute reliability', () => {
     expect(HUD_CSS).toContain('#cs-lobby');
     expect(HUD_CSS).toContain('overflow-y: auto');
     expect(HUD_CSS).toContain('max-height: 92vh');
+  });
+
+  it('computes dynamic Buy Menu equipment pricing and owned/full disabled states accurately', () => {
+    const baseWeapons = {
+      2: { id: 'usp' as const, ammoInMag: 12, ammoReserve: 100 },
+    };
+
+    // Full Kevlar without helmet -> helmet upgrade is $350 (matches MatchEngine)
+    expect(
+      getEffectiveBuyEntryPrice(
+        { kind: 'equipment', price: 1000, equipId: 'kevlarHelmet' },
+        { armor: 100, hasHelmet: false, hasDefuseKit: false, weapons: baseWeapons }
+      )
+    ).toEqual({ price: 350, disabledReason: null });
+
+    // Damaged Kevlar with existing helmet -> replenish is $650
+    expect(
+      getEffectiveBuyEntryPrice(
+        { kind: 'equipment', price: 1000, equipId: 'kevlarHelmet' },
+        { armor: 65, hasHelmet: true, hasDefuseKit: false, weapons: baseWeapons }
+      )
+    ).toEqual({ price: 650, disabledReason: null });
+
+    // Full Kevlar + Helmet -> OWNED
+    expect(
+      getEffectiveBuyEntryPrice(
+        { kind: 'equipment', price: 1000, equipId: 'kevlarHelmet' },
+        { armor: 100, hasHelmet: true, hasDefuseKit: true, weapons: baseWeapons }
+      )
+    ).toEqual({ price: 1000, disabledReason: 'OWNED' });
+
+    // Full ammo -> FULL; partial reserve -> enabled
+    expect(
+      getEffectiveBuyEntryPrice(
+        { kind: 'equipment', price: 0, equipId: 'ammo' },
+        { armor: 0, hasHelmet: false, hasDefuseKit: false, weapons: baseWeapons }
+      )
+    ).toEqual({ price: 0, disabledReason: 'FULL' });
+
+    expect(
+      getEffectiveBuyEntryPrice(
+        { kind: 'equipment', price: 0, equipId: 'ammo' },
+        {
+          armor: 0,
+          hasHelmet: false,
+          hasDefuseKit: false,
+          weapons: { 2: { id: 'usp', ammoInMag: 12, ammoReserve: 50 } },
+        }
+      )
+    ).toEqual({ price: 0, disabledReason: null });
   });
 });
