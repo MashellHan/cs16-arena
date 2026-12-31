@@ -182,7 +182,12 @@ export class MatchEngine implements GameplayPort {
   private assignC4ToRandomT(): void {
     for (const a of this.snapshot.actors) {
       delete a.weapons[4];
-      if (a.activeSlot === 4) a.activeSlot = a.weapons[1] ? 1 : 2;
+      if (a.activeSlot === 4) {
+        a.activeSlot = a.weapons[1] ? 1 : a.weapons[2] ? 2 : 3;
+      }
+      if (a.previousSlot === 4 || a.previousSlot === a.activeSlot) {
+        a.previousSlot = a.activeSlot === 1 ? (a.weapons[2] ? 2 : 3) : 3;
+      }
     }
     const aliveTs = this.snapshot.actors.filter((a) => a.team === 'T' && a.alive);
     if (aliveTs.length === 0) {
@@ -514,6 +519,10 @@ export class MatchEngine implements GameplayPort {
       onRecoilKick: (pitchDelta: number, yawDelta: number) => void;
     }
   ): void {
+    if (!Number.isFinite(dt) || dt <= 0) {
+      return;
+    }
+
     this.nowSec += dt;
 
     // Clean expired smokes & detonated grenades
@@ -684,12 +693,12 @@ export class MatchEngine implements GameplayPort {
     const spec = active ? WEAPON_SPECS[active.id] : WEAPON_SPECS.knife;
 
     // Scope slowdown & plant/defuse movement freeze (PhysicsEngine already applies weapon moveSpeedMultiplier)
+    const isBombAction =
+      this.snapshot.bomb.plantingActorId === actor.id ||
+      this.snapshot.bomb.defusingActorId === actor.id;
     let speedScale = 1.0;
     if (actor.scopeLevel > 0) speedScale = 0.65;
-    if (
-      this.snapshot.bomb.plantingActorId === actor.id ||
-      this.snapshot.bomb.defusingActorId === actor.id
-    ) {
+    if (isBombAction) {
       speedScale = 0;
     }
 
@@ -739,8 +748,8 @@ export class MatchEngine implements GameplayPort {
       return;
     }
 
-    // Alt-fire (Scope / Silencer / Burst toggle)
-    if (input.altFire && actor.reloadingUntil === 0) {
+    // Alt-fire (Scope / Silencer / Burst toggle) — suppressed while actively planting/defusing C4
+    if (input.altFire && actor.reloadingUntil === 0 && !isBombAction) {
       if (spec.hasScope) {
         actor.scopeLevel = ((actor.scopeLevel + 1) % 3) as 0 | 1 | 2;
         callbacks.onSound({ type: 'scope', position: actor.position, volume: 0.45 });
@@ -753,9 +762,10 @@ export class MatchEngine implements GameplayPort {
       }
     }
 
-    // Manual Reload
+    // Manual Reload — suppressed while actively planting/defusing C4
     if (
       input.reload &&
+      !isBombAction &&
       actor.reloadingUntil === 0 &&
       spec.magazineSize > 0 &&
       active.ammoInMag < spec.magazineSize &&
@@ -1318,7 +1328,17 @@ export class MatchEngine implements GameplayPort {
           bomb.plantProgress = Math.min(1, bomb.plantProgress + dt / 3.2);
           if (bomb.plantProgress >= 1) {
             delete carrier.weapons[4];
-            carrier.activeSlot = carrier.weapons[1] ? 1 : carrier.weapons[2] ? 2 : 3;
+            const fallbackSlot: WeaponSlot = carrier.weapons[1]
+              ? 1
+              : carrier.weapons[2]
+                ? 2
+                : 3;
+            carrier.activeSlot = fallbackSlot;
+            carrier.previousSlot =
+              fallbackSlot === 1 ? (carrier.weapons[2] ? 2 : 3) : 3;
+            carrier.scopeLevel = 0;
+            carrier.reloadingUntil = 0;
+            this.reloadSlotMap.delete(carrier.id);
             bomb.carrierId = null;
             bomb.plantingActorId = null;
             bomb.plantProgress = 0;
@@ -1360,7 +1380,7 @@ export class MatchEngine implements GameplayPort {
         const dy = Math.abs(actor.position.y - bomb.position!.y);
         if (d > 2.8 || dy > 2.2) return false;
         if (actor.isPlayer) {
-          return !playerBlocked && playerInput.use;
+          return !playerBlocked && playerInput.use && !playerInput.fire;
         }
         return this.isBotDefusing(actor);
       };
@@ -1376,6 +1396,7 @@ export class MatchEngine implements GameplayPort {
         if (currentDefuser) {
           bomb.defusingActorId = currentDefuser.id;
           bomb.defuseProgress = 0;
+          currentDefuser.scopeLevel = 0;
           callbacks.onSound({
             type: 'bomb_defuse_start',
             position: bomb.position,
@@ -1385,6 +1406,7 @@ export class MatchEngine implements GameplayPort {
       }
 
       if (currentDefuser && bomb.defusingActorId === currentDefuser.id) {
+        currentDefuser.scopeLevel = 0;
         const defuseTime = currentDefuser.hasDefuseKit ? 5.0 : 10.0;
         bomb.defuseProgress = Math.min(1, bomb.defuseProgress + dt / defuseTime);
         if (bomb.defuseProgress >= 1) {

@@ -390,4 +390,76 @@ describe('MatchEngine state-machine boundary fixes', () => {
     expect(snap.bomb.plantingActorId).toBe(player.id);
     expect(snap.bomb.plantProgress).toBeGreaterThan(0);
   });
+
+  it('ignores non-finite/non-positive tick dt, cancels defuse on fire, and keeps valid post-plant previousSlot', () => {
+    const physics = new BasicPhysicsEngine();
+    const engine = new MatchEngine(physics);
+    const siteB = physics.getMap().bombSites.find((s) => s.id === 'B')!;
+
+    engine.startMatch({ playerTeam: 'T', botsPerTeam: 1, maxRounds: 4, freezeTimeSec: 0.05 });
+    engine.tick(0.1, makeInput(), noopCallbacks);
+
+    const snap = engine.getSnapshot();
+    const player = snap.actors.find((a) => a.isPlayer)!;
+    const ctBot = snap.actors.find((a) => a.team === 'CT')!;
+    ctBot.position = { x: 40, y: 0, z: 40 };
+
+    // 1. Non-finite or <=0 dt must be ignored without poisoning phaseTimeRemainingSec
+    const beforeTime = snap.phaseTimeRemainingSec;
+    engine.tick(Number.NaN, makeInput(), noopCallbacks);
+    engine.tick(Number.POSITIVE_INFINITY, makeInput(), noopCallbacks);
+    engine.tick(0, makeInput(), noopCallbacks);
+    engine.tick(-0.5, makeInput(), noopCallbacks);
+    expect(Number.isFinite(snap.phaseTimeRemainingSec)).toBe(true);
+    expect(snap.phaseTimeRemainingSec).toBe(beforeTime);
+
+    // 2. Plant C4 after quick-switching from pistol -> C4; post-plant previousSlot must not stay on deleted slot 4
+    player.weapons[4] = { id: 'c4', ammoInMag: 1, ammoReserve: 0 };
+    snap.bomb.carrierId = player.id;
+    engine.selectSlot(2);
+    engine.selectSlot(4);
+    player.previousSlot = 4; // simulate stale previousSlot edge case
+    player.position = { ...siteB.center };
+    player.velocity = { x: 0, y: 0, z: 0 };
+    player.grounded = true;
+    for (let i = 0; i < 35; i++) {
+      engine.tick(0.1, makeInput({ fire: true }), noopCallbacks);
+      if (snap.phase === 'BOMB_PLANTED') break;
+    }
+    expect(snap.phase).toBe('BOMB_PLANTED');
+    expect(player.weapons[4]).toBeUndefined();
+    expect(player.activeSlot).toBe(2);
+    expect(player.previousSlot).toBe(3);
+    engine.quickSwitchSlot();
+    expect(player.activeSlot).toBe(3);
+
+    // 3. CT player firing while holding E (use) must cancel defuse cleanly instead of shooting while defusing
+    const ctEngine = new MatchEngine(new BasicPhysicsEngine());
+    ctEngine.startMatch({ playerTeam: 'CT', botsPerTeam: 1, maxRounds: 4, freezeTimeSec: 0.05 });
+    ctEngine.tick(0.1, makeInput(), noopCallbacks);
+    const ctSnap = ctEngine.getSnapshot();
+    const ctPlayer = ctSnap.actors.find((a) => a.isPlayer)!;
+    const tBot = ctSnap.actors.find((a) => a.team === 'T')!;
+    tBot.position = { x: -45, y: 0, z: 50 };
+    ctSnap.phase = 'BOMB_PLANTED';
+    ctSnap.phaseTimeRemainingSec = 30;
+    ctSnap.bomb.planted = true;
+    ctSnap.bomb.position = { ...siteB.center };
+    ctPlayer.position = { ...siteB.center };
+    ctPlayer.velocity = { x: 0, y: 0, z: 0 };
+    ctPlayer.money = 6000;
+    expect(ctEngine.buyWeapon('awp').ok).toBe(true);
+    ctEngine.selectSlot(1);
+
+    // Hold E without firing -> defusing begins, and altFire scoping is suppressed mid-defuse
+    ctEngine.tick(0.2, makeInput({ use: true, altFire: true }), noopCallbacks);
+    expect(ctSnap.bomb.defusingActorId).toBe(ctPlayer.id);
+    expect(ctSnap.bomb.defuseProgress).toBeGreaterThan(0);
+    expect(ctPlayer.scopeLevel).toBe(0);
+
+    // Press fire while still holding E -> defuse is interrupted immediately
+    ctEngine.tick(0.05, makeInput({ use: true, fire: true }), noopCallbacks);
+    expect(ctSnap.bomb.defusingActorId).toBeNull();
+    expect(ctSnap.bomb.defuseProgress).toBe(0);
+  });
 });
