@@ -718,12 +718,16 @@ export class XashClassicEngine implements ClassicEnginePort {
   async loadAssetsFromCache(): Promise<ClassicAssetMeta | null> {
     this.emitStatus({ stage: 'probing', message: '检查 IndexedDB 本地资产缓存...' });
     const rec = await readArchiveChunksFromIndexedDB();
-    if (!rec) return null;
+    if (!rec) {
+      this.emitStatus({ stage: 'idle', message: '' });
+      return null;
+    }
 
     if (rec.expectedTotalBytes && rec.totalBytes !== rec.expectedTotalBytes) {
       await this.clearIndexedDbSafely(
         `size mismatch ${rec.totalBytes} != ${rec.expectedTotalBytes}`
       );
+      this.emitStatus({ stage: 'idle', message: '' });
       return null;
     }
 
@@ -737,6 +741,7 @@ export class XashClassicEngine implements ClassicEnginePort {
       );
       if (assets.meta.fileCount === 0 || (!assets.meta.hasCstrike && !assets.meta.hasValve)) {
         await this.clearIndexedDbSafely('unpacked cache missing valve/cstrike files');
+        this.emitStatus({ stage: 'idle', message: '' });
         return null;
       }
       this.assets = assets;
@@ -749,6 +754,7 @@ export class XashClassicEngine implements ClassicEnginePort {
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       await this.clearIndexedDbSafely(`unzip failed: ${msg}`);
+      this.emitStatus({ stage: 'idle', message: '' });
       return null;
     }
   }
@@ -761,11 +767,18 @@ export class XashClassicEngine implements ClassicEnginePort {
     this.emitStatus({ stage: 'downloading', message: `正在加载 ${relUrl}...` });
 
     const res = await fetch(url);
-    if (!res.ok || (res.headers.get('content-type') ?? '').includes('text/html')) {
+    const contentType = (res.headers.get('content-type') ?? '').toLowerCase();
+    const rawContentLength = res.headers.get('content-length');
+    const parsedLength = rawContentLength !== null ? Number(rawContentLength) : Number.NaN;
+    if (
+      !res.ok ||
+      contentType.includes('text/html') ||
+      (rawContentLength !== null && (!Number.isFinite(parsedLength) || parsedLength <= 0))
+    ) {
       throw new Error(`未找到本地资产包 (${relUrl})，请运行 fetch-cs16-assets.sh 或手动导入 valve.zip`);
     }
 
-    const totalBytes = Number(res.headers.get('content-length') ?? 0) || undefined;
+    const totalBytes = Number.isFinite(parsedLength) && parsedLength > 0 ? parsedLength : undefined;
     const streamOrBlob = res.body ?? (await res.blob());
     const assets = await extractZipStream(
       streamOrBlob,
@@ -940,6 +953,9 @@ export class XashClassicEngine implements ClassicEnginePort {
         if (hasLocal) {
           await this.loadAssetsFromUrl('game-assets/valve.zip', engineBaseUrl);
         }
+      }
+      if (this.assets && this.assets.files.size === 0) {
+        this.assets = null;
       }
     }
 
@@ -1203,7 +1219,15 @@ export class XashClassicEngine implements ClassicEnginePort {
     if (!res.ok) {
       throw new Error(`无法加载引擎文件 ${label}: HTTP ${res.status}`);
     }
-    return new Uint8Array(await res.arrayBuffer());
+    const contentType = (res.headers.get('content-type') ?? '').toLowerCase();
+    if (contentType.includes('text/html')) {
+      throw new Error(`引擎文件 ${label} 响应异常（返回了 HTML 页面而非二进制文件）`);
+    }
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    if (bytes.byteLength === 0) {
+      throw new Error(`引擎文件 ${label} 为空（0 字节）`);
+    }
+    return bytes;
   }
 
   private async prepareAndMountFS(

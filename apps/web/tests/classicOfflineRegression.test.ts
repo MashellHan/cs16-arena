@@ -554,4 +554,85 @@ describe('web-classic offline asset path & map catalog regression suite', () => 
       globalThis.fetch = origFetch;
     }
   });
+
+  it('resets probing status to idle on cache miss, clears drained stale assets on failed reboot, and rejects HTML/0-byte archive & binary responses', async () => {
+    const origIdb = (globalThis as any).indexedDB;
+    const origFetch = globalThis.fetch;
+    (globalThis as any).indexedDB = undefined;
+
+    try {
+      // 1. Empty/unavailable IndexedDB must emit terminal 'idle' status so launcher progress bar never sticks at 'probing'
+      const engine = new XashClassicEngine();
+      const stages: string[] = [];
+      engine.onStatus((ev) => stages.push(ev.stage));
+      expect(await engine.loadAssetsFromCache()).toBeNull();
+      expect(stages[0]).toBe('probing');
+      expect(stages[stages.length - 1]).toBe('idle');
+
+      // 2. Drained this.assets (files.size === 0) that fails to rehydrate on 2nd boot must clear stale metadata
+      (engine as unknown as { assets: { meta: unknown; files: Map<string, Uint8Array> } | null }).assets = {
+        meta: {
+          sourceName: 'valve.zip',
+          fileCount: 42,
+          totalBytes: 1024,
+          maps: ['de_dust2'],
+          hasDust2: true,
+          hasCstrike: true,
+          hasValve: true,
+        },
+        files: new Map(),
+      };
+      globalThis.fetch = (async () => new Response(null, { status: 404 })) as typeof fetch;
+      const fakeCanvas = { id: 'canvas' } as unknown as HTMLCanvasElement;
+      await expect(
+        engine.boot({ canvas: fakeCanvas, engineBaseUrl: 'http://127.0.0.1:4174/' })
+      ).rejects.toThrow(/资产未就绪或已失效/);
+      expect(engine.getLoadedAssetsMeta()).toBeNull();
+
+      // 3. loadAssetsFromUrl must reject uppercase TEXT/HTML and content-length: 0 responses
+      globalThis.fetch = (async () =>
+        new Response('<html>fallback</html>', {
+          status: 200,
+          headers: { 'Content-Type': 'TEXT/HTML; charset=utf-8' },
+        })) as typeof fetch;
+      await expect(
+        engine.loadAssetsFromUrl('game-assets/valve.zip', 'http://127.0.0.1:4174/')
+      ).rejects.toThrow(/未找到本地资产包/);
+
+      globalThis.fetch = (async () =>
+        new Response(new Uint8Array(), {
+          status: 200,
+          headers: { 'content-type': 'application/zip', 'content-length': '0' },
+        })) as typeof fetch;
+      await expect(
+        engine.loadAssetsFromUrl('game-assets/valve.zip', 'http://127.0.0.1:4174/')
+      ).rejects.toThrow(/未找到本地资产包/);
+
+      // 4. fetchBinary must reject HTML SPA fallback or empty 0-byte WASM responses
+      const fetchBinary = (
+        engine as unknown as { fetchBinary: (url: string, label: string) => Promise<Uint8Array> }
+      ).fetchBinary.bind(engine);
+
+      globalThis.fetch = (async () =>
+        new Response('<!doctype html>', {
+          status: 200,
+          headers: { 'content-type': 'Text/Html' },
+        })) as typeof fetch;
+      await expect(fetchBinary('http://127.0.0.1:4174/xash.wasm', 'xash.wasm')).rejects.toThrow(
+        /HTML/
+      );
+
+      globalThis.fetch = (async () =>
+        new Response(new Uint8Array(), {
+          status: 200,
+          headers: { 'content-type': 'application/wasm' },
+        })) as typeof fetch;
+      await expect(fetchBinary('http://127.0.0.1:4174/xash.wasm', 'xash.wasm')).rejects.toThrow(
+        /0 字节/
+      );
+    } finally {
+      (globalThis as any).indexedDB = origIdb;
+      globalThis.fetch = origFetch;
+    }
+  });
 });
