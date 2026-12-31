@@ -144,8 +144,9 @@ export function calculateBulletDamage(
 }
 
 export function normalizeAngle(angle: number): number {
-  let a = angle;
-  while (a > Math.PI) a -= Math.PI * 2;
-  while (a < -Math.PI) a += Math.PI * 2;
+  if (!Number.isFinite(angle)) return 0;
+  const twoPi = Math.PI * 2;
+  let a = (((angle + Math.PI) % twoPi) + twoPi) % twoPi - Math.PI;
+  if (a <= -Math.PI) a += twoPi;
   return a;
 }

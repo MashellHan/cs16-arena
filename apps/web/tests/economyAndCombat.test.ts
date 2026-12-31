@@ -6,7 +6,7 @@ import {
   WEAPON_SPECS,
   WeaponId,
 } from '@cs16/shared';
-import { calculateBulletDamage, computeActorSpread, createWeaponInstance } from '../src/gameplay/combat';
+import { calculateBulletDamage, computeActorSpread, createWeaponInstance, normalizeAngle } from '../src/gameplay/combat';
 import { MatchEngine } from '../src/gameplay/matchEngine';
 import { BasicPhysicsEngine } from '../src/engine/mapAndPhysics';
 
@@ -146,6 +146,17 @@ describe('Weapons & Combat Damage', () => {
     expect(sCrouch).toBeLessThan(sStand);
     expect(sRun).toBeGreaterThan(sStand);
     expect(sJump).toBeGreaterThan(sRun);
+  });
+
+  it('normalizes extreme and non-finite angles in O(1) without hanging or returning NaN', () => {
+    expect(normalizeAngle(Number.NaN)).toBe(0);
+    expect(normalizeAngle(Number.POSITIVE_INFINITY)).toBe(0);
+    expect(normalizeAngle(Number.NEGATIVE_INFINITY)).toBe(0);
+    expect(normalizeAngle(0)).toBeCloseTo(0, 6);
+    expect(normalizeAngle(Math.PI)).toBeCloseTo(Math.PI, 6);
+    expect(normalizeAngle(-Math.PI)).toBeCloseTo(Math.PI, 6);
+    expect(normalizeAngle(1e9 * Math.PI * 2 + 0.5)).toBeCloseTo(0.5, 4);
+    expect(normalizeAngle(-1e9 * Math.PI * 2 - 0.5)).toBeCloseTo(-0.5, 4);
   });
 });
 

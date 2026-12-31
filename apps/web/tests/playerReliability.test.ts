@@ -108,6 +108,15 @@ describe('InputController player reliability (focus/visibility/pointer-lock)', (
     expect(ctrl.getInputState().forward).toBe(0);
     expect(onScoreboardChange).toHaveBeenCalledWith(false);
 
+    // Non-finite sensitivity, look angles, and recoil deltas must never produce NaN look state
+    ctrl.setLookAngles(1.25, 0.25);
+    ctrl.setSensitivity(Number.NaN);
+    ctrl.setLookAngles(Number.NaN, Number.POSITIVE_INFINITY);
+    ctrl.applyRecoil(Number.NaN, Number.NEGATIVE_INFINITY);
+    const look = ctrl.getInputState();
+    expect(look.yaw).toBeCloseTo(1.25, 6);
+    expect(look.pitch).toBeCloseTo(0.25, 6);
+
     ctrl.dispose();
   });
 });

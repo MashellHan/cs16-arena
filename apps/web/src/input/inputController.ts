@@ -62,13 +62,21 @@ export class InputController {
   }
 
   setLookAngles(yaw: number, pitch: number): void {
-    this.yaw = yaw;
-    this.pitch = Math.max(-1.48, Math.min(1.48, pitch));
+    if (Number.isFinite(yaw)) {
+      this.yaw = yaw;
+    }
+    if (Number.isFinite(pitch)) {
+      this.pitch = Math.max(-1.48, Math.min(1.48, pitch));
+    }
   }
 
   applyRecoil(pitchDelta: number, yawDelta: number): void {
-    this.pitch = Math.max(-1.48, Math.min(1.48, this.pitch + pitchDelta));
-    this.yaw += yawDelta;
+    if (Number.isFinite(pitchDelta)) {
+      this.pitch = Math.max(-1.48, Math.min(1.48, this.pitch + pitchDelta));
+    }
+    if (Number.isFinite(yawDelta)) {
+      this.yaw += yawDelta;
+    }
   }
 
   requestPointerLock(): void {
@@ -115,6 +123,7 @@ export class InputController {
   }
 
   setSensitivity(sens: number): void {
+    if (!Number.isFinite(sens)) return;
     this.sensitivity = Math.max(0.0004, Math.min(0.01, sens));
   }
 
