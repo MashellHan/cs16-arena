@@ -477,8 +477,12 @@ export class BotBrainManager {
       mem.nextGrenadeAt = now + 6 + Math.random() * 6;
     }
 
-    // Anti-stuck check
-    if (now >= mem.stuckCheckAt) {
+    // Anti-stuck check (only when the bot is actively trying to navigate toward a goal)
+    const wantsToMove = moveGoal !== null && distXZ(bot.position, moveGoal) > 1.2;
+    if (!wantsToMove) {
+      mem.stuckCheckPos = { ...bot.position };
+      mem.stuckCheckAt = now + 0.85;
+    } else if (now >= mem.stuckCheckAt) {
       const moved = distXZ(bot.position, mem.stuckCheckPos);
       if (moved < 0.35 && now > 2.0 && (!visibleEnemy || distXZ(bot.position, visibleEnemy.position) > 8)) {
         mem.unstickUntil = now + 0.55;
@@ -596,6 +600,8 @@ export class BotBrainManager {
         !fire &&
         bot.weapons[5] &&
         now >= mem.nextGrenadeAt &&
+        now >= bot.nextFireAt &&
+        bot.reloadingUntil === 0 &&
         enemyDist > 12 &&
         enemyDist < 26 &&
         Math.random() < 0.04
@@ -651,13 +657,6 @@ export class BotBrainManager {
       else if (bot.weapons[2]) ctx.buyCallbacks.selectSlotForActor(bot, 2);
       else ctx.buyCallbacks.selectSlotForActor(bot, 3);
       return;
-    }
-
-    if (active && WEAPON_SPECS[active.id].fireMode === 'utility') {
-      // Only keep utility equipped if it still has charges; otherwise switch back to a weapon
-      if (active.ammoInMag > 0) {
-        return;
-      }
     }
 
     const primary = bot.weapons[1];

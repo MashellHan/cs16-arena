@@ -434,4 +434,102 @@ describe('Bot AI Navigation & Difficulty Sight Profiles', () => {
     });
     expect(tCarrier.activeSlot).not.toBe(4);
   });
+
+  it('switches bot off remaining flashbang back to rifle in combat and skips anti-stuck when holding position', () => {
+    const physics = new BasicPhysicsEngine();
+    const map = physics.getMap();
+    const brain = new BotBrainManager();
+
+    // 1. Bot holding slot 5 (flashbang with 1 charge remaining) facing visible enemy must switch back to rifle
+    const ctBot = makeBot('ct_util', 'CT', 0, -16, Math.PI);
+    ctBot.weapons[1] = createWeaponInstance('m4a1');
+    ctBot.weapons[5] = { id: 'flashbang', ammoInMag: 1, ammoReserve: 0 };
+    ctBot.activeSlot = 5;
+    const tEnemy = makeBot('t_mid', 'T', 0, 2, 0);
+    brain.resetForRound(1, [ctBot, tEnemy], map);
+
+    const bombIdle = {
+      carrierId: tEnemy.id,
+      droppedPosition: null,
+      planted: false,
+      site: null,
+      position: null,
+      plantedAt: 0,
+      fuseTimeSec: 40,
+      remainingSec: 40,
+      defusingActorId: null,
+      defuseProgress: 0,
+      plantingActorId: null,
+      plantProgress: 0,
+    };
+
+    brain.decideBotInput(ctBot, {
+      phase: 'LIVE',
+      roundNumber: 1,
+      difficulty: 'hard',
+      nowSec: 5.0,
+      dt: 0.05,
+      actors: [ctBot, tEnemy],
+      bomb: bombIdle,
+      smokes: [],
+      physics,
+      map,
+      buyCallbacks: {
+        buyWeaponForActor: () => false,
+        buyEquipmentForActor: () => false,
+        selectSlotForActor: (a, s) => {
+          a.activeSlot = s;
+        },
+      },
+    });
+    expect(ctBot.activeSlot).toBe(1);
+
+    // 2. Defending CT bot standing at its hold waypoint (no moveGoal > 1.2m) must NOT trigger unstick jumps
+    const holdBot = makeBot('ct_hold', 'CT', 37, -37, 0);
+    const farEnemy = makeBot('t_far_spawn', 'T', -45, 50, 0);
+    brain.resetForRound(1, [holdBot, farEnemy], map);
+    const mem = (
+      brain as unknown as {
+        memories: Map<
+          string,
+          {
+            role: string;
+            goalWaypointId: string | null;
+            path: string[];
+            stuckCheckAt: number;
+            stuckCheckPos: { x: number; y: number; z: number };
+            unstickUntil: number;
+          }
+        >;
+      }
+    ).memories.get(holdBot.id)!;
+    // Place holdBot right on its current waypoint so wantsToMove === false
+    const wp = map.waypoints.find((w) => w.id === mem.goalWaypointId) ?? map.waypoints[0];
+    holdBot.position = { ...wp.position };
+    mem.path = [wp.id];
+    mem.stuckCheckPos = { ...holdBot.position };
+    mem.stuckCheckAt = 10.0;
+    mem.unstickUntil = 0;
+
+    brain.decideBotInput(holdBot, {
+      phase: 'LIVE',
+      roundNumber: 1,
+      difficulty: 'normal',
+      nowSec: 12.0,
+      dt: 0.05,
+      actors: [holdBot, farEnemy],
+      bomb: bombIdle,
+      smokes: [],
+      physics,
+      map,
+      buyCallbacks: {
+        buyWeaponForActor: () => false,
+        buyEquipmentForActor: () => false,
+        selectSlotForActor: (a, s) => {
+          a.activeSlot = s;
+        },
+      },
+    });
+    expect(mem.unstickUntil).toBe(0);
+  });
 });
