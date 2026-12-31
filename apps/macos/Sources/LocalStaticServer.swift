@@ -127,7 +127,13 @@ final class LocalStaticServer {
 
         let rawTarget = String(parts[1])
         let pathOnly = rawTarget.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? "/"
-        let decodedPath = pathOnly.removingPercentEncoding ?? pathOnly
+        guard let decodedPath = pathOnly.removingPercentEncoding else {
+            sendResponse(status: "400 Bad Request", contentType: "text/plain; charset=utf-8", body: Data("Bad Request".utf8), on: connection)
+            return
+        }
+
+        // Parse optional single-range header (Range: bytes=start-end)
+        let rangeHeader = Self.extractHeader(named: "range", from: headerString)
 
         var relativePath = decodedPath.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         if relativePath.isEmpty {
@@ -152,6 +158,15 @@ final class LocalStaticServer {
             targetURL = rootURL.appendingPathComponent("index.html")
         }
 
+        // Resolve symlinks to guarantee target remains inside rootURL
+        let resolvedRoot = rootURL.resolvingSymlinksInPath().path
+        let resolvedRootPrefix = resolvedRoot.hasSuffix("/") ? resolvedRoot : resolvedRoot + "/"
+        let resolvedTarget = targetURL.resolvingSymlinksInPath().path
+        guard resolvedTarget == resolvedRoot || resolvedTarget.hasPrefix(resolvedRootPrefix) else {
+            sendResponse(status: "403 Forbidden", contentType: "text/plain; charset=utf-8", body: Data("Forbidden".utf8), on: connection)
+            return
+        }
+
         guard FileManager.default.fileExists(atPath: targetURL.path, isDirectory: &isDir), !isDir.boolValue,
               let attrs = try? FileManager.default.attributesOfItem(atPath: targetURL.path),
               let fileSizeNum = attrs[.size] as? NSNumber else {
@@ -166,12 +181,34 @@ final class LocalStaticServer {
         let fileSize = fileSizeNum.uint64Value
         let mime = Self.mimeType(forExtension: targetURL.pathExtension.lowercased())
 
-        if method == "HEAD" || fileSize == 0 {
+        var byteRange: (start: UInt64, end: UInt64)? = nil
+        if let rawRange = rangeHeader, fileSize > 0 {
+            if let parsed = Self.parseByteRange(rawRange, fileSize: fileSize) {
+                byteRange = parsed
+            } else {
+                sendResponse(
+                    status: "416 Range Not Satisfiable",
+                    contentType: "text/plain; charset=utf-8",
+                    body: Data("Range Not Satisfiable".utf8),
+                    extraHeaders: ["Content-Range: bytes */\(fileSize)"],
+                    on: connection
+                )
+                return
+            }
+        }
+
+        let responseStatus = byteRange != nil ? "206 Partial Content" : "200 OK"
+        let startOffset = byteRange?.start ?? 0
+        let remainingBytes: UInt64 = byteRange != nil ? (byteRange!.end - byteRange!.start + 1) : fileSize
+        let extraHeaders = byteRange != nil ? ["Content-Range: bytes \(byteRange!.start)-\(byteRange!.end)/\(fileSize)"] : []
+
+        if method == "HEAD" || remainingBytes == 0 {
             sendResponse(
-                status: "200 OK",
+                status: responseStatus,
                 contentType: mime,
                 body: Data(),
-                contentLengthOverride: Int(fileSize),
+                contentLengthOverride: Int(remainingBytes),
+                extraHeaders: extraHeaders,
                 on: connection
             )
             return
@@ -182,20 +219,43 @@ final class LocalStaticServer {
             return
         }
 
-        let headerDataOut = buildHeaderData(status: "200 OK", contentType: mime, contentLength: fileSize)
+        if startOffset > 0 {
+            do {
+                try fileHandle.seek(toOffset: startOffset)
+            } catch {
+                try? fileHandle.close()
+                sendResponse(status: "500 Internal Server Error", contentType: "text/plain; charset=utf-8", body: Data("Seek Error".utf8), on: connection)
+                return
+            }
+        }
+
+        let headerDataOut = buildHeaderData(
+            status: responseStatus,
+            contentType: mime,
+            contentLength: remainingBytes,
+            extraHeaders: extraHeaders
+        )
         connection.send(content: headerDataOut, completion: .contentProcessed { [weak self] error in
             guard let self = self, error == nil else {
                 try? fileHandle.close()
                 connection.cancel()
                 return
             }
-            self.streamNextChunk(from: fileHandle, on: connection)
+            self.streamNextChunk(from: fileHandle, remaining: remainingBytes, on: connection)
         })
     }
 
-    private func streamNextChunk(from fileHandle: FileHandle, on connection: NWConnection) {
+    private func streamNextChunk(from fileHandle: FileHandle, remaining: UInt64, on connection: NWConnection) {
+        if remaining == 0 {
+            try? fileHandle.close()
+            connection.send(content: nil, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in
+                connection.cancel()
+            })
+            return
+        }
+        let readLen = Int(min(UInt64(Self.streamChunkSize), remaining))
         let chunk: Data = autoreleasepool {
-            fileHandle.readData(ofLength: Self.streamChunkSize)
+            fileHandle.readData(ofLength: readLen)
         }
         if chunk.isEmpty {
             try? fileHandle.close()
@@ -205,29 +265,35 @@ final class LocalStaticServer {
             return
         }
 
+        let nextRemaining = remaining > UInt64(chunk.count) ? remaining - UInt64(chunk.count) : 0
         connection.send(content: chunk, completion: .contentProcessed { [weak self] error in
             guard let self = self, error == nil else {
                 try? fileHandle.close()
                 connection.cancel()
                 return
             }
-            self.streamNextChunk(from: fileHandle, on: connection)
+            self.streamNextChunk(from: fileHandle, remaining: nextRemaining, on: connection)
         })
     }
 
-    private func buildHeaderData(status: String, contentType: String, contentLength: UInt64) -> Data {
-        let header = [
+    private func buildHeaderData(
+        status: String,
+        contentType: String,
+        contentLength: UInt64,
+        extraHeaders: [String] = []
+    ) -> Data {
+        var lines = [
             "HTTP/1.1 \(status)",
             "Content-Type: \(contentType)",
             "Content-Length: \(contentLength)",
+            "Accept-Ranges: bytes",
             "Cache-Control: no-cache",
             "Cross-Origin-Opener-Policy: same-origin",
             "Cross-Origin-Embedder-Policy: credentialless",
-            "Connection: close",
-            "",
-            ""
-        ].joined(separator: "\r\n")
-        return Data(header.utf8)
+        ]
+        lines.append(contentsOf: extraHeaders)
+        lines.append(contentsOf: ["Connection: close", "", ""])
+        return Data(lines.joined(separator: "\r\n").utf8)
     }
 
     private func sendResponse(
@@ -235,10 +301,16 @@ final class LocalStaticServer {
         contentType: String,
         body: Data,
         contentLengthOverride: Int? = nil,
+        extraHeaders: [String] = [],
         on connection: NWConnection
     ) {
         let length = UInt64(contentLengthOverride ?? body.count)
-        var packet = buildHeaderData(status: status, contentType: contentType, contentLength: length)
+        var packet = buildHeaderData(
+            status: status,
+            contentType: contentType,
+            contentLength: length,
+            extraHeaders: extraHeaders
+        )
         if !body.isEmpty {
             packet.append(body)
         }
@@ -246,6 +318,43 @@ final class LocalStaticServer {
         connection.send(content: packet, completion: .contentProcessed { _ in
             connection.cancel()
         })
+    }
+
+    private static func extractHeader(named target: String, from headerString: String) -> String? {
+        let lowerTarget = target.lowercased()
+        for line in headerString.components(separatedBy: "\r\n").dropFirst() {
+            guard let colon = line.firstIndex(of: ":") else { continue }
+            let name = line[..<colon].trimmingCharacters(in: .whitespaces).lowercased()
+            if name == lowerTarget {
+                return line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+            }
+        }
+        return nil
+    }
+
+    private static func parseByteRange(_ header: String, fileSize: UInt64) -> (start: UInt64, end: UInt64)? {
+        guard fileSize > 0 else { return nil }
+        let trimmed = header.trimmingCharacters(in: .whitespaces)
+        guard trimmed.lowercased().hasPrefix("bytes=") else { return nil }
+        let spec = String(trimmed.dropFirst(6)).split(separator: ",").first.map(String.init) ?? ""
+        let parts = spec.split(separator: "-", maxSplits: 1, omittingEmptySubsequences: false)
+        guard parts.count == 2 else { return nil }
+
+        let startStr = parts[0].trimmingCharacters(in: .whitespaces)
+        let endStr = parts[1].trimmingCharacters(in: .whitespaces)
+
+        if startStr.isEmpty {
+            guard let suffix = UInt64(endStr), suffix > 0 else { return nil }
+            let length = min(suffix, fileSize)
+            return (fileSize - length, fileSize - 1)
+        }
+
+        guard let start = UInt64(startStr), start < fileSize else { return nil }
+        if endStr.isEmpty {
+            return (start, fileSize - 1)
+        }
+        guard let rawEnd = UInt64(endStr), rawEnd >= start else { return nil }
+        return (start, min(rawEnd, fileSize - 1))
     }
 
     static func mimeType(forExtension ext: String) -> String {

@@ -106,7 +106,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
         releaseNativePointerLock()
         flushTimer?.cancel()
         flushTimer = nil
+        webView?.configuration.userContentController.removeScriptMessageHandler(forName: "cs16Native")
+        webView?.uiDelegate = nil
+        webView?.navigationDelegate = nil
         server?.stop()
+        server = nil
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
