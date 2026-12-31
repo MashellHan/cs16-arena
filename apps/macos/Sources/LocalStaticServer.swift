@@ -5,6 +5,8 @@ final class LocalStaticServer {
     private let rootURL: URL
     private let queue = DispatchQueue(label: "com.cs16arena.httpserver", qos: .userInitiated, attributes: .concurrent)
     private var listener: NWListener?
+    private let connectionsLock = NSLock()
+    private var activeConnections: [ObjectIdentifier: NWConnection] = [:]
     private(set) var port: UInt16 = 0
     private static let streamChunkSize = 2 * 1024 * 1024 // 2 MB chunks for 251MB+ assets
 
@@ -26,21 +28,34 @@ final class LocalStaticServer {
         self.listener = listener
 
         let semaphore = DispatchSemaphore(value: 0)
+        let signalLock = NSLock()
+        var didSignal = false
         var startError: Error?
         var resolvedPort: UInt16 = 0
+
+        let finishStart: (() -> Void) -> Void = { update in
+            signalLock.lock()
+            defer { signalLock.unlock() }
+            guard !didSignal else { return }
+            didSignal = true
+            update()
+            semaphore.signal()
+        }
 
         listener.stateUpdateHandler = { state in
             switch state {
             case .ready:
-                if let p = listener.port?.rawValue {
-                    resolvedPort = p
+                finishStart {
+                    if let p = listener.port?.rawValue {
+                        resolvedPort = p
+                    }
                 }
-                semaphore.signal()
             case .failed(let error):
-                startError = error
-                semaphore.signal()
+                finishStart {
+                    startError = error
+                }
             case .cancelled:
-                semaphore.signal()
+                finishStart {}
             default:
                 break
             }
@@ -51,12 +66,23 @@ final class LocalStaticServer {
         }
 
         listener.start(queue: queue)
-        _ = semaphore.wait(timeout: .now() + 5.0)
+        let waitResult = semaphore.wait(timeout: .now() + 5.0)
+        if waitResult == .timedOut {
+            listener.cancel()
+            self.listener = nil
+            throw NSError(domain: "LocalStaticServer", code: 2, userInfo: [
+                NSLocalizedDescriptionKey: "Timed out waiting for loopback HTTP server to bind"
+            ])
+        }
 
         if let error = startError {
+            listener.cancel()
+            self.listener = nil
             throw error
         }
         guard resolvedPort > 0 else {
+            listener.cancel()
+            self.listener = nil
             throw NSError(domain: "LocalStaticServer", code: 1, userInfo: [
                 NSLocalizedDescriptionKey: "Failed to bind loopback HTTP server port"
             ])
@@ -68,9 +94,43 @@ final class LocalStaticServer {
     func stop() {
         listener?.cancel()
         listener = nil
+        port = 0
+
+        connectionsLock.lock()
+        let pending = Array(activeConnections.values)
+        activeConnections.removeAll()
+        connectionsLock.unlock()
+
+        for conn in pending {
+            conn.cancel()
+        }
+    }
+
+    private func registerConnection(_ connection: NWConnection) {
+        let key = ObjectIdentifier(connection)
+        connectionsLock.lock()
+        activeConnections[key] = connection
+        connectionsLock.unlock()
+    }
+
+    private func unregisterConnection(_ connection: NWConnection) {
+        let key = ObjectIdentifier(connection)
+        connectionsLock.lock()
+        activeConnections.removeValue(forKey: key)
+        connectionsLock.unlock()
     }
 
     private func handleConnection(_ connection: NWConnection) {
+        registerConnection(connection)
+        connection.stateUpdateHandler = { [weak self, weak connection] state in
+            guard let self = self, let connection = connection else { return }
+            switch state {
+            case .failed, .cancelled:
+                self.unregisterConnection(connection)
+            default:
+                break
+            }
+        }
         connection.start(queue: queue)
         receiveRequest(on: connection, buffer: Data())
     }
