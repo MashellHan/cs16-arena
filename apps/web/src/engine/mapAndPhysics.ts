@@ -249,7 +249,8 @@ export class BasicPhysicsEngine implements PhysicsEnginePort {
 
   stepActorMovement(actor: ActorState, input: PlayerInputState, rawDt: number): void {
     if (!actor.alive) return;
-    const dt = Math.min(0.05, Math.max(0.0005, rawDt));
+    const safeDt = Number.isFinite(rawDt) ? rawDt : 1 / 60;
+    const dt = Math.min(0.05, Math.max(0.0005, safeDt));
 
     // Determine desired crouch state (prevent uncrouching if under low ceiling)
     let crouching = input.crouch;
@@ -823,7 +824,8 @@ export class BasicPhysicsEngine implements PhysicsEnginePort {
     rawDt: number,
     nowSec: number
   ): Array<{ grenade: GrenadeProjectile; event: 'detonate' }> {
-    const dt = Math.min(0.05, Math.max(0.0005, rawDt));
+    const safeDt = Number.isFinite(rawDt) ? rawDt : 1 / 60;
+    const dt = Math.min(0.05, Math.max(0.0005, safeDt));
     const events: Array<{ grenade: GrenadeProjectile; event: 'detonate' }> = [];
 
     for (const g of grenades) {

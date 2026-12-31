@@ -189,4 +189,31 @@ describe('DUST_ARENA_MAP & BasicPhysicsEngine', () => {
       )
     ).toBe(false);
   });
+
+  it('guards stepActorMovement and stepGrenades against NaN/Infinity dt without poisoning positions', () => {
+    const physics = new BasicPhysicsEngine();
+    const actor = makeActor('safe_actor', 'CT', 0, 0, -20, Math.PI);
+    physics.stepActorMovement(actor, { ...IDLE, forward: 1, yaw: Math.PI }, Number.NaN);
+    physics.stepActorMovement(actor, { ...IDLE, forward: 1, yaw: Math.PI }, Number.POSITIVE_INFINITY);
+    expect(Number.isFinite(actor.position.x)).toBe(true);
+    expect(Number.isFinite(actor.position.y)).toBe(true);
+    expect(Number.isFinite(actor.position.z)).toBe(true);
+    expect(Number.isFinite(actor.velocity.x)).toBe(true);
+
+    const g: GrenadeProjectile = {
+      id: 'g_nan',
+      kind: 'hegrenade',
+      ownerId: 'p1',
+      ownerTeam: 'T',
+      position: { x: 0, y: 1.5, z: 10 },
+      velocity: { x: 2, y: 1, z: -5 },
+      detonateAt: 5,
+      detonated: false,
+    };
+    physics.stepGrenades([g], Number.NaN, 0.1);
+    physics.stepGrenades([g], Number.POSITIVE_INFINITY, 0.2);
+    expect(Number.isFinite(g.position.x)).toBe(true);
+    expect(Number.isFinite(g.position.y)).toBe(true);
+    expect(Number.isFinite(g.position.z)).toBe(true);
+  });
 });
