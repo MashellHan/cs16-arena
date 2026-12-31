@@ -104,6 +104,20 @@ with urllib.request.urlopen(range_req, timeout=5) as r:
     assert "bytes 0-15/" in r.headers.get("Content-Range", ""), "Missing Content-Range header"
     print(f"OK Range bytes=0-15 -> 206 ({r.headers.get('Content-Range')})")
 
+# Verify out-of-bounds Range returns 416 Range Not Satisfiable with Content-Range: bytes */<size>
+oob_req = urllib.request.Request(
+    f"http://127.0.0.1:{port}/index.html",
+    headers={"Range": "bytes=999999-"},
+)
+try:
+    urllib.request.urlopen(oob_req, timeout=5)
+    raise AssertionError("Out-of-bounds Range unexpectedly succeeded")
+except urllib.error.HTTPError as e:
+    assert e.code == 416, f"Expected 416 for OOB Range, got {e.code}"
+    cr = e.headers.get("Content-Range", "")
+    assert cr.startswith("bytes */"), f"Unexpected 416 Content-Range: {cr}"
+    print(f"OK OOB Range bytes=999999- -> 416 ({cr})")
+
 try:
     urllib.request.urlopen(f"http://127.0.0.1:{port}/%2e%2e/%2e%2e/Info.plist", timeout=5)
     raise AssertionError("Path traversal unexpectedly succeeded")

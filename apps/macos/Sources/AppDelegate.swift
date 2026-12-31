@@ -19,6 +19,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
     private var pendingMouseDX: Double = 0
     private var pendingMouseDY: Double = 0
     private var flushTimer: DispatchSourceTimer?
+    private var webContentCrashTimestamps: [TimeInterval] = []
+    private static let maxAutoReloadsPerWindow = 3
+    private static let crashWindowSec: TimeInterval = 30.0
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         setupMainMenu()
@@ -201,8 +204,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        logDiag("[WKWebView] WebContent process terminated (memory pressure or crash); reloading launcher.")
         releaseNativePointerLock()
+        let now = Date().timeIntervalSince1970
+        webContentCrashTimestamps = webContentCrashTimestamps.filter { now - $0 < Self.crashWindowSec }
+        webContentCrashTimestamps.append(now)
+
+        if webContentCrashTimestamps.count > Self.maxAutoReloadsPerWindow {
+            logDiag("[WKWebView] WebContent process terminated repeatedly (\(webContentCrashTimestamps.count)x in \(Int(Self.crashWindowSec))s); stopping auto-reload.")
+            showFatalAlert(
+                title: "Engine Process Crashed",
+                message: "The WebContent renderer crashed repeatedly within 30 seconds. Please restart CS 1.6 Arena or switch to the Software renderer."
+            )
+            return
+        }
+
+        logDiag("[WKWebView] WebContent process terminated (\(webContentCrashTimestamps.count)/\(Self.maxAutoReloadsPerWindow)); reloading launcher.")
         if let url = URL(string: "http://127.0.0.1:\(localPort)/index.html") {
             webView.load(URLRequest(url: url))
         }

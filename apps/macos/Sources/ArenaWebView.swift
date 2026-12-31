@@ -10,6 +10,13 @@ final class ArenaWebView: WKWebView {
     private var lastWarpScreenPoint: CGPoint?
     private var suppressNextDelta = false
 
+    deinit {
+        if isNativePointerLocked {
+            CGAssociateMouseAndMouseCursorPosition(boolean_t(1))
+            NSCursor.unhide()
+        }
+    }
+
     override var acceptsFirstResponder: Bool { true }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
