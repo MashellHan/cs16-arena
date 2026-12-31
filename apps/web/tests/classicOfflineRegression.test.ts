@@ -493,4 +493,65 @@ describe('web-classic offline asset path & map catalog regression suite', () => 
     engine.exec('  sv_restart 1\0 ');
     expect(sent).toEqual(['sv_restart 1']);
   });
+
+  it('deduplicates mixed-case map names, handles blocked IndexedDB open, and releases stream reader on error', async () => {
+    const dummy = new Uint8Array([1, 2]);
+    const files = new Map<string, Uint8Array>([
+      ['cstrike/maps/DE_DUST2.BSP', dummy],
+      ['cstrike/maps/de_dust2.bsp', dummy],
+      ['cstrike/maps/De_Inferno.bsp', dummy],
+      ['cstrike/maps/de_inferno.bsp', dummy],
+    ]);
+    const meta = collectMapsAndMeta(files, 'mixed-case.zip', 64);
+    expect(meta.hasDust2).toBe(true);
+    expect(meta.maps).toEqual(['de_dust2', 'De_Inferno']);
+
+    const groups = groupMapsByMission(['DE_DUST2', 'de_dust2', 'CS_Italy', 'cs_italy']);
+    expect(groups.map((g) => g.maps)).toEqual([['DE_DUST2'], ['CS_Italy']]);
+
+    // Blocked IndexedDB open must return null cleanly without hanging for IDB_TIMEOUT_MS
+    const origIdb = (globalThis as any).indexedDB;
+    (globalThis as any).indexedDB = {
+      open: () => {
+        const req: any = { onblocked: null, onsuccess: null, onerror: null, onupgradeneeded: null };
+        queueMicrotask(() => req.onblocked?.());
+        return req;
+      },
+    };
+    try {
+      const engine = new XashClassicEngine();
+      const t0 = Date.now();
+      expect(await engine.loadAssetsFromCache()).toBeNull();
+      expect(Date.now() - t0).toBeLessThan(1500);
+    } finally {
+      (globalThis as any).indexedDB = origIdb;
+    }
+
+    // Stream read failure must still release the reader lock
+    const origFetch = globalThis.fetch;
+    let released = false;
+    globalThis.fetch = (async () => ({
+      ok: true,
+      headers: new Headers({ 'content-type': 'application/zip', 'content-length': '100' }),
+      body: {
+        getReader: () => ({
+          read: async () => {
+            throw new Error('network interrupted');
+          },
+          releaseLock: () => {
+            released = true;
+          },
+        }),
+      },
+    })) as unknown as typeof fetch;
+    try {
+      const engine = new XashClassicEngine();
+      await expect(
+        engine.loadAssetsFromUrl('game-assets/valve.zip', 'http://127.0.0.1:4174/')
+      ).rejects.toThrow(/network interrupted/);
+      expect(released).toBe(true);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
 });

@@ -140,7 +140,7 @@ export function collectMapsAndMeta(
   sourceName: string,
   byteLength: number
 ): ClassicAssetMeta {
-  const mapsSet = new Set<string>();
+  const mapsByLower = new Map<string, string>();
   let hasCstrike = false;
   let hasValve = false;
 
@@ -151,15 +151,18 @@ export function collectMapsAndMeta(
     if (lower.startsWith('cstrike/maps/') && lower.endsWith('.bsp')) {
       const name = key.slice('cstrike/maps/'.length, -4);
       if (name && !name.includes('/')) {
-        mapsSet.add(name);
+        const lowerName = name.toLowerCase();
+        if (!mapsByLower.has(lowerName)) {
+          mapsByLower.set(lowerName, lowerName === 'de_dust2' ? 'de_dust2' : name);
+        }
       }
     }
   }
 
-  const maps = Array.from(mapsSet).sort((a, b) => {
-    if (a === 'de_dust2') return -1;
-    if (b === 'de_dust2') return 1;
-    return a.localeCompare(b);
+  const maps = Array.from(mapsByLower.values()).sort((a, b) => {
+    if (a.toLowerCase() === 'de_dust2') return -1;
+    if (b.toLowerCase() === 'de_dust2') return 1;
+    return a.localeCompare(b, undefined, { sensitivity: 'base' });
   });
 
   return {
@@ -167,7 +170,7 @@ export function collectMapsAndMeta(
     byteLength,
     fileCount: files.size,
     maps,
-    hasDust2: maps.includes('de_dust2'),
+    hasDust2: mapsByLower.has('de_dust2'),
     hasCstrike,
     hasValve,
     savedAt: Date.now(),
@@ -205,7 +208,19 @@ function openAssetDb(): Promise<IDBDatabase> {
     };
     req.onsuccess = () => {
       clearTimeout(timer);
-      resolve(req.result);
+      const db = req.result;
+      db.onversionchange = () => {
+        try {
+          db.close();
+        } catch {
+          // Ignore close errors during cross-tab version upgrade
+        }
+      };
+      resolve(db);
+    };
+    req.onblocked = () => {
+      clearTimeout(timer);
+      reject(new Error('IndexedDB open blocked by another tab'));
     };
     req.onerror = () => {
       clearTimeout(timer);
@@ -518,14 +533,22 @@ async function extractZipStream(
   } else {
     const stream = source instanceof Blob ? source.stream() : source;
     const reader = stream.getReader();
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) {
-        feedChunk(new Uint8Array(0), true);
-        break;
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) {
+          feedChunk(new Uint8Array(0), true);
+          break;
+        }
+        if (value && value.byteLength > 0) {
+          feedChunk(value, false);
+        }
       }
-      if (value && value.byteLength > 0) {
-        feedChunk(value, false);
+    } finally {
+      try {
+        reader.releaseLock();
+      } catch {
+        // Ignore if reader already released
       }
     }
   }

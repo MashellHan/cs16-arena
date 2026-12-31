@@ -64,11 +64,20 @@ export function classifyMap(mapName: string): MapDisplayInfo {
 }
 
 export function groupMapsByMission(maps: string[]): MissionCategoryGroup[] {
-  const unique = Array.from(new Set(maps.map((m) => m.trim()).filter(Boolean)));
+  const seenLower = new Set<string>();
+  const unique: string[] = [];
+  for (const raw of maps) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    if (seenLower.has(key)) continue;
+    seenLower.add(key);
+    unique.push(trimmed);
+  }
   unique.sort((a, b) => {
     if (a.toLowerCase() === 'de_dust2') return -1;
     if (b.toLowerCase() === 'de_dust2') return 1;
-    return a.localeCompare(b);
+    return a.localeCompare(b, undefined, { sensitivity: 'base' });
   });
 
   const buckets: Record<MissionCategoryId, string[]> = {
