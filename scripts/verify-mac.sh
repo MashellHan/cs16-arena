@@ -91,6 +91,25 @@ req = urllib.request.Request(f"http://127.0.0.1:{port}/favicon.ico")
 with urllib.request.urlopen(req, timeout=5) as r:
     assert r.status in (200, 204), f"Unexpected favicon status {r.status}"
     print(f"OK /favicon.ico -> {r.status}")
+
+# Verify HTTP Range (206 Partial Content) & path traversal protection (403)
+range_req = urllib.request.Request(
+    f"http://127.0.0.1:{port}/index.html",
+    headers={"Range": "bytes=0-15"},
+)
+with urllib.request.urlopen(range_req, timeout=5) as r:
+    assert r.status == 206, f"Expected 206 for Range request, got {r.status}"
+    chunk = r.read()
+    assert len(chunk) == 16, f"Expected 16 bytes for bytes=0-15, got {len(chunk)}"
+    assert "bytes 0-15/" in r.headers.get("Content-Range", ""), "Missing Content-Range header"
+    print(f"OK Range bytes=0-15 -> 206 ({r.headers.get('Content-Range')})")
+
+try:
+    urllib.request.urlopen(f"http://127.0.0.1:{port}/%2e%2e/%2e%2e/Info.plist", timeout=5)
+    raise AssertionError("Path traversal unexpectedly succeeded")
+except urllib.error.HTTPError as e:
+    assert e.code in (400, 403, 404), f"Unexpected traversal status: {e.code}"
+    print(f"OK path traversal blocked -> HTTP {e.code}")
 PY
 
 echo "macOS App smoke verification PASSED."
