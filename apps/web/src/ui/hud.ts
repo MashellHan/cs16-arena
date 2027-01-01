@@ -326,9 +326,28 @@ function formatClock(sec: number): string {
 }
 
 export function getEffectiveBuyEntryPrice(
-  entry: { kind: 'weapon' | 'equipment'; price: number; equipId?: 'kevlar' | 'kevlarHelmet' | 'defuseKit' | 'ammo' },
+  entry: {
+    kind: 'weapon' | 'equipment';
+    price: number;
+    weaponId?: WeaponId;
+    equipId?: 'kevlar' | 'kevlarHelmet' | 'defuseKit' | 'ammo';
+  },
   player: Pick<ActorState, 'armor' | 'hasHelmet' | 'hasDefuseKit' | 'weapons'>
 ): { price: number; disabledReason: string | null } {
+  if (entry.kind === 'weapon' && entry.weaponId) {
+    const spec = WEAPON_SPECS[entry.weaponId];
+    if (spec && spec.slot !== 5) {
+      const existing = player.weapons[spec.slot];
+      if (
+        existing &&
+        existing.id === entry.weaponId &&
+        existing.ammoInMag >= spec.magazineSize &&
+        existing.ammoReserve >= spec.reserveMax
+      ) {
+        return { price: entry.price, disabledReason: 'OWNED' };
+      }
+    }
+  }
   if (entry.kind === 'equipment') {
     if (entry.equipId === 'kevlar') {
       if (player.armor >= 100) return { price: entry.price, disabledReason: 'FULL' };

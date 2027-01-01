@@ -462,4 +462,93 @@ describe('MatchEngine state-machine boundary fixes', () => {
     expect(ctSnap.bomb.defusingActorId).toBeNull();
     expect(ctSnap.bomb.defuseProgress).toBe(0);
   });
+
+  it('blocks duplicate full-ammo weapon re-buy, ROUND_END purchases, knife wallbangs, and applies HE armor bleed-through', () => {
+    const physics = new BasicPhysicsEngine();
+    const engine = new MatchEngine(physics);
+    engine.startMatch({ playerTeam: 'CT', botsPerTeam: 1, maxRounds: 4, freezeTimeSec: 0.05 });
+    engine.tick(0.1, makeInput(), noopCallbacks);
+
+    const snap = engine.getSnapshot();
+    const player = snap.actors.find((a) => a.isPlayer)!;
+    const tBot = snap.actors.find((a) => a.team === 'T')!;
+
+    // 1. Re-buying an already-owned full-ammo primary weapon must fail without deducting money
+    player.money = 10000;
+    expect(engine.buyWeapon('m4a1')).toEqual({ ok: true });
+    const moneyAfterFirstBuy = player.money;
+    expect(engine.buyWeapon('m4a1')).toEqual({ ok: false, reason: 'Already owned' });
+    expect(player.money).toBe(moneyAfterFirstBuy);
+
+    // 2. Knife slash through penetrable mid wooden door must NOT wallbang an enemy behind it
+    // mid_door_l is x: -6..-1.05, z: -1.6..-0.4 (penetrable: true); stand outside z=-0.4 with actor radius 0.36
+    engine.selectSlot(3);
+    player.position = { x: -3.5, y: 0, z: 0.0 };
+    player.velocity = { x: 0, y: 0, z: 0 };
+    tBot.position = { x: -3.5, y: 0, z: -2.0 };
+    tBot.velocity = { x: 0, y: 0, z: 0 };
+    tBot.hp = 100;
+    const wallImpacts: string[] = [];
+    engine.tick(0.05, makeInput({ fire: true, yaw: 0, pitch: 0 }), {
+      ...noopCallbacks,
+      onImpact: (fx) => wallImpacts.push(fx.kind),
+    });
+    expect(tBot.hp).toBe(100);
+    expect(wallImpacts).toContain('wall');
+
+    // 3. HE grenade armor bleed-through: 1 AP must take more HP damage than 100 AP
+    tBot.position = { x: 0, y: 0, z: -10 };
+    player.position = { x: 0, y: 0, z: 10 };
+    const detonate = (
+      engine as unknown as {
+        handleGrenadeDetonation: (
+          g: {
+            id: string;
+            kind: 'hegrenade';
+            ownerId: string;
+            ownerTeam: 'CT';
+            position: { x: number; y: number; z: number };
+            velocity: { x: number; y: number; z: number };
+            detonateAt: number;
+            detonated: boolean;
+          },
+          cb: typeof noopCallbacks
+        ) => void;
+      }
+    ).handleGrenadeDetonation.bind(engine);
+
+    const makeHe = () => ({
+      id: 'he_test',
+      kind: 'hegrenade' as const,
+      ownerId: player.id,
+      ownerTeam: 'CT' as const,
+      position: { x: 0, y: 1.0, z: -10 },
+      velocity: { x: 0, y: 0, z: 0 },
+      detonateAt: 0,
+      detonated: true,
+    });
+
+    tBot.hp = 100;
+    tBot.armor = 100;
+    detonate(makeHe(), noopCallbacks);
+    const dmgFullArmor = 100 - tBot.hp;
+
+    tBot.alive = true;
+    tBot.hp = 100;
+    tBot.armor = 1;
+    detonate(makeHe(), noopCallbacks);
+    const dmgLowArmor = 100 - tBot.hp;
+    expect(tBot.armor).toBe(0);
+    expect(dmgLowArmor).toBeGreaterThan(dmgFullArmor);
+
+    // 4. Purchases during ROUND_END must be rejected
+    tBot.alive = false;
+    tBot.hp = 0;
+    engine.tick(0.05, makeInput(), noopCallbacks);
+    expect(snap.phase).toBe('ROUND_END');
+    player.money = 10000;
+    expect(engine.buyWeapon('awp')).toEqual({ ok: false, reason: 'Not in round' });
+    expect(engine.buyEquipment('kevlar')).toEqual({ ok: false, reason: 'Not in round' });
+    expect(player.money).toBe(10000);
+  });
 });

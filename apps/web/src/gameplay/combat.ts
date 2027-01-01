@@ -48,7 +48,9 @@ export function computeActorSpread(actor: ActorState, weapon: WeaponInstance): n
   }
 
   // Movement & airborne penalties
-  const horizSpeed = Math.hypot(actor.velocity.x, actor.velocity.z);
+  const vx = Number.isFinite(actor.velocity.x) ? actor.velocity.x : 0;
+  const vz = Number.isFinite(actor.velocity.z) ? actor.velocity.z : 0;
+  const horizSpeed = Math.hypot(vx, vz);
   if (!actor.grounded) {
     spread += spec.jumpSpreadPenalty;
   } else if (horizSpeed > 0.8) {
@@ -57,14 +59,15 @@ export function computeActorSpread(actor: ActorState, weapon: WeaponInstance): n
   }
 
   // Recoil accumulation
-  spread += actor.recoilShots * spec.recoilPerShot * 0.55;
+  const safeRecoilShots = Number.isFinite(actor.recoilShots) ? Math.max(0, actor.recoilShots) : 0;
+  spread += safeRecoilShots * spec.recoilPerShot * 0.55;
 
   // Burst fire slight extra spread
   if (weapon.burstMode) {
     spread += 0.008;
   }
 
-  return Math.min(0.22, spread);
+  return Number.isFinite(spread) ? Math.max(0, Math.min(0.22, spread)) : 0.22;
 }
 
 export function applySpreadToDirection(dir: Vec3, spread: number): Vec3 {
@@ -104,6 +107,9 @@ export function calculateBulletDamage(
   target: ActorState,
   silenced?: boolean
 ): { hpDamage: number; armorDamage: number } {
+  const safeDist = Number.isFinite(distance) ? Math.max(0, distance) : 0;
+  const safeArmor = Number.isFinite(target.armor) ? Math.max(0, target.armor) : 0;
+
   let zoneMult = 1.0;
   if (hitbox === 'head') zoneMult = spec.headshotMultiplier;
   else if (hitbox === 'stomach') zoneMult = 1.25;
@@ -111,8 +117,8 @@ export function calculateBulletDamage(
 
   // Gentle range falloff for non-snipers
   let falloff = 1.0;
-  if (spec.id !== 'awp' && spec.fireMode !== 'melee' && distance > 18) {
-    falloff = Math.max(0.65, Math.pow(0.985, (distance - 18) / 3));
+  if (spec.id !== 'awp' && spec.fireMode !== 'melee' && safeDist > 18) {
+    falloff = Math.max(0.65, Math.pow(0.985, (safeDist - 18) / 3));
   }
   if (silenced) {
     falloff *= 0.95;
@@ -121,7 +127,7 @@ export function calculateBulletDamage(
   const rawDamage = spec.damage * zoneMult * falloff;
 
   const armorProtects =
-    target.armor > 0 &&
+    safeArmor > 0 &&
     (hitbox === 'chest' || hitbox === 'stomach' || (hitbox === 'head' && target.hasHelmet));
 
   if (!armorProtects) {
@@ -131,10 +137,10 @@ export function calculateBulletDamage(
   let hpDmg = rawDamage * spec.armorPenetration;
   let armorDmg = (rawDamage - hpDmg) * 0.5;
 
-  if (armorDmg > target.armor) {
-    const bleed = (armorDmg - target.armor) * 2;
+  if (armorDmg > safeArmor) {
+    const bleed = (armorDmg - safeArmor) * 2;
     hpDmg += bleed;
-    armorDmg = target.armor;
+    armorDmg = safeArmor;
   }
 
   return {
