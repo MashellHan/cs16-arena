@@ -158,6 +158,28 @@ describe('Weapons & Combat Damage', () => {
     expect(normalizeAngle(1e9 * Math.PI * 2 + 0.5)).toBeCloseTo(0.5, 4);
     expect(normalizeAngle(-1e9 * Math.PI * 2 - 0.5)).toBeCloseTo(-0.5, 4);
   });
+
+  it('guards computeActorSpread and calculateBulletDamage against NaN/negative inputs', () => {
+    const ak = createWeaponInstance('ak47');
+    const weirdActor = makeActor({
+      velocity: { x: Number.NaN, y: 0, z: Number.POSITIVE_INFINITY },
+      recoilShots: Number.NaN,
+      armor: Number.NaN,
+    });
+    const spread = computeActorSpread(weirdActor, ak);
+    expect(Number.isFinite(spread)).toBe(true);
+    expect(spread).toBeGreaterThanOrEqual(0);
+    expect(spread).toBeLessThanOrEqual(0.22);
+
+    const dmg = calculateBulletDamage(WEAPON_SPECS.ak47, 'chest', Number.NaN, weirdActor);
+    expect(Number.isFinite(dmg.hpDamage)).toBe(true);
+    expect(dmg.hpDamage).toBeGreaterThan(0);
+    expect(dmg.armorDamage).toBe(0);
+
+    const negDistDmg = calculateBulletDamage(WEAPON_SPECS.ak47, 'chest', -50, makeActor({ armor: -10 }));
+    expect(negDistDmg.hpDamage).toBe(36);
+    expect(negDistDmg.armorDamage).toBe(0);
+  });
 });
 
 describe('Economy & Buy Menu Rules', () => {

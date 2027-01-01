@@ -397,7 +397,11 @@ export class MatchEngine implements GameplayPort {
     switchToWeapon: boolean
   ): { ok: boolean; reason?: string } {
     if (!actor.alive) return { ok: false, reason: 'Dead' };
-    if (this.snapshot.phase === 'LOBBY' || this.snapshot.phase === 'MATCH_END') {
+    if (
+      this.snapshot.phase === 'LOBBY' ||
+      this.snapshot.phase === 'MATCH_END' ||
+      this.snapshot.phase === 'ROUND_END'
+    ) {
       return { ok: false, reason: 'Not in round' };
     }
     const spec = WEAPON_SPECS[weaponId];
@@ -406,6 +410,17 @@ export class MatchEngine implements GameplayPort {
     }
     if (spec.teamRestriction !== 'BOTH' && spec.teamRestriction !== actor.team) {
       return { ok: false, reason: 'Wrong team' };
+    }
+    if (spec.slot !== 5) {
+      const existing = actor.weapons[spec.slot];
+      if (
+        existing &&
+        existing.id === weaponId &&
+        existing.ammoInMag >= spec.magazineSize &&
+        existing.ammoReserve >= spec.reserveMax
+      ) {
+        return { ok: false, reason: 'Already owned' };
+      }
     }
     if (actor.money < spec.price) {
       return { ok: false, reason: 'Not enough money' };
@@ -459,7 +474,11 @@ export class MatchEngine implements GameplayPort {
     item: 'kevlar' | 'kevlarHelmet' | 'defuseKit' | 'ammo'
   ): { ok: boolean; reason?: string } {
     if (!actor.alive) return { ok: false, reason: 'Dead' };
-    if (this.snapshot.phase === 'LOBBY' || this.snapshot.phase === 'MATCH_END') {
+    if (
+      this.snapshot.phase === 'LOBBY' ||
+      this.snapshot.phase === 'MATCH_END' ||
+      this.snapshot.phase === 'ROUND_END'
+    ) {
       return { ok: false, reason: 'Not in round' };
     }
     if (item === 'kevlar') {
@@ -899,7 +918,12 @@ export class MatchEngine implements GameplayPort {
       if (hit.hit) {
         if (hit.actorId) {
           const target = this.snapshot.actors.find((a) => a.id === hit.actorId);
-          if (target && target.alive && target.team !== actor.team) {
+          if (
+            target &&
+            target.alive &&
+            target.team !== actor.team &&
+            !(hit.penetrated && spec.fireMode === 'melee')
+          ) {
             const hitbox = hit.hitbox ?? 'chest';
             const penScale = hit.penetrated ? (hit.penetrationScale ?? 0.65) : 1.0;
             const rawResult = calculateBulletDamage(
@@ -929,6 +953,12 @@ export class MatchEngine implements GameplayPort {
               hit.normal,
               callbacks
             );
+          } else if (hit.penetrated && spec.fireMode === 'melee' && hit.wallEntryPoint) {
+            callbacks.onImpact({
+              position: hit.wallEntryPoint,
+              normal: hit.normal,
+              kind: 'wall',
+            });
           }
         } else {
           callbacks.onImpact({
@@ -1190,14 +1220,20 @@ export class MatchEngine implements GameplayPort {
         const los = this.physics.hasLineOfSight(g.position, targetCenter);
         const rawDmg = 98 * (1 - d / maxRadius) * (los ? 1.0 : 0.45) * (actor.id === g.ownerId ? 0.5 : 1);
         const pen = WEAPON_SPECS.hegrenade.armorPenetration;
-        const hpDmg = actor.armor > 0 ? Math.round(rawDmg * pen) : Math.round(rawDmg);
-        const armorDmg = actor.armor > 0 ? Math.round((rawDmg - hpDmg) * 0.5) : 0;
-        if (hpDmg > 0) {
+        let hpDmg = actor.armor > 0 ? rawDmg * pen : rawDmg;
+        let armorDmg = actor.armor > 0 ? (rawDmg - hpDmg) * 0.5 : 0;
+        if (armorDmg > actor.armor) {
+          hpDmg += (armorDmg - actor.armor) * 2;
+          armorDmg = actor.armor;
+        }
+        const finalHpDmg = Math.round(hpDmg);
+        const finalArmorDmg = Math.round(armorDmg);
+        if (finalHpDmg > 0) {
           this.applyDamageToActor(
             actor,
             owner,
-            hpDmg,
-            armorDmg,
+            finalHpDmg,
+            finalArmorDmg,
             'hegrenade',
             false,
             targetCenter,
@@ -1517,6 +1553,7 @@ export class MatchEngine implements GameplayPort {
           if (!actor.alive) continue;
           const d = Math.hypot(
             actor.position.x - bombPos.x,
+            actor.position.y - bombPos.y,
             actor.position.z - bombPos.z
           );
           if (d < 28) {

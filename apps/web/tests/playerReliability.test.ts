@@ -244,5 +244,30 @@ describe('SynthAudioEngine unlock & mute reliability', () => {
         }
       )
     ).toEqual({ price: 0, disabledReason: null });
+
+    // Already-owned full-ammo weapon -> OWNED; partially spent weapon -> re-buyable
+    expect(
+      getEffectiveBuyEntryPrice(
+        { kind: 'weapon', price: 3100, weaponId: 'm4a1' },
+        {
+          armor: 0,
+          hasHelmet: false,
+          hasDefuseKit: false,
+          weapons: { 1: { id: 'm4a1', ammoInMag: 30, ammoReserve: 90 } },
+        }
+      )
+    ).toEqual({ price: 3100, disabledReason: 'OWNED' });
+
+    expect(
+      getEffectiveBuyEntryPrice(
+        { kind: 'weapon', price: 3100, weaponId: 'm4a1' },
+        {
+          armor: 0,
+          hasHelmet: false,
+          hasDefuseKit: false,
+          weapons: { 1: { id: 'm4a1', ammoInMag: 20, ammoReserve: 90 } },
+        }
+      )
+    ).toEqual({ price: 3100, disabledReason: null });
   });
 });
