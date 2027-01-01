@@ -5,6 +5,7 @@ export class SynthAudioEngine implements AudioPort {
   private masterGain: GainNode | null = null;
   private whiteNoiseBuffer: AudioBuffer | null = null;
   private brownNoiseBuffer: AudioBuffer | null = null;
+  private spatialBuses = new WeakMap<AudioNode, { count: number; cleanup: () => void }>();
   private volume = 0.68;
   private muted = false;
   private lastRadioAt = 0;
@@ -246,6 +247,12 @@ export class SynthAudioEngine implements AudioPort {
         this.playRadioCallout(type, now, out);
         break;
     }
+
+    const bus = this.spatialBuses.get(out);
+    if (bus && bus.count === 0) {
+      this.spatialBuses.delete(out);
+      bus.cleanup();
+    }
   }
 
   private playMaterialFootstep(now: number, pos: Vec3 | undefined, out: AudioNode): void {
@@ -281,23 +288,35 @@ export class SynthAudioEngine implements AudioPort {
   ): { gain: number; pan: number } {
     const rawVol = event.volume ?? 0.85;
     const baseVol = Number.isFinite(rawVol) ? Math.max(0, Math.min(1.5, rawVol)) : 0.85;
-    if (!event.position || !listenerPos) {
+    if (
+      !event.position ||
+      !listenerPos ||
+      !Number.isFinite(event.position.x) ||
+      !Number.isFinite(event.position.y) ||
+      !Number.isFinite(event.position.z) ||
+      !Number.isFinite(listenerPos.x) ||
+      !Number.isFinite(listenerPos.y) ||
+      !Number.isFinite(listenerPos.z)
+    ) {
       return { gain: baseVol, pan: 0 };
     }
 
     const dx = event.position.x - listenerPos.x;
     const dy = event.position.y - listenerPos.y;
     const dz = event.position.z - listenerPos.z;
-    const dist = event.distance ?? Math.hypot(dx, dy, dz);
+    const dist =
+      event.distance !== undefined && Number.isFinite(event.distance) && event.distance >= 0
+        ? event.distance
+        : Math.hypot(dx, dy, dz);
 
     const maxRange = event.type === 'bomb_explode' ? 140 : 88;
-    if (dist > maxRange) return { gain: 0, pan: 0 };
+    if (!Number.isFinite(dist) || dist > maxRange) return { gain: 0, pan: 0 };
 
     const atten = 1 / (1 + dist * 0.082);
     const gain = baseVol * Math.min(1, atten);
 
     let pan = 0;
-    if (listenerYaw !== undefined && dist > 0.3) {
+    if (listenerYaw !== undefined && Number.isFinite(listenerYaw) && dist > 0.3) {
       const rightX = Math.cos(listenerYaw);
       const rightZ = -Math.sin(listenerYaw);
       const horizLen = Math.hypot(dx, dz) || 1;
@@ -310,17 +329,55 @@ export class SynthAudioEngine implements AudioPort {
   private createSpatialOutput(gainVal: number, panVal: number): AudioNode {
     const ctx = this.ctx!;
     const gainNode = ctx.createGain();
-    gainNode.gain.value = gainVal;
+    gainNode.gain.value = Number.isFinite(gainVal) ? gainVal : 0;
 
+    let panner: StereoPannerNode | null = null;
     if (typeof ctx.createStereoPanner === 'function') {
-      const panner = ctx.createStereoPanner();
-      panner.pan.value = panVal;
+      panner = ctx.createStereoPanner();
+      panner.pan.value = Number.isFinite(panVal) ? panVal : 0;
       gainNode.connect(panner);
       panner.connect(this.masterGain!);
     } else {
       gainNode.connect(this.masterGain!);
     }
+    this.spatialBuses.set(gainNode, {
+      count: 0,
+      cleanup: () => {
+        try {
+          gainNode.disconnect?.();
+          panner?.disconnect?.();
+        } catch {
+          // Ignore disconnect errors on torn-down contexts
+        }
+      },
+    });
     return gainNode;
+  }
+
+  private attachNodeCleanup(
+    source: { onended: ((ev: Event) => unknown) | null },
+    nodes: Array<{ disconnect?: () => void }>,
+    dest: AudioNode
+  ): void {
+    const bus = this.spatialBuses.get(dest);
+    if (bus) bus.count += 1;
+    source.onended = () => {
+      for (const node of nodes) {
+        try {
+          node.disconnect?.();
+        } catch {
+          // Ignore already-disconnected nodes
+        }
+      }
+      const activeBus = this.spatialBuses.get(dest);
+      if (activeBus) {
+        activeBus.count -= 1;
+        if (activeBus.count <= 0) {
+          this.spatialBuses.delete(dest);
+          activeBus.cleanup();
+        }
+      }
+    };
   }
 
   private playTone(
@@ -346,6 +403,7 @@ export class SynthAudioEngine implements AudioPort {
 
     osc.connect(g);
     g.connect(dest);
+    this.attachNodeCleanup(osc, [osc, g], dest);
     osc.start(startTime);
     osc.stop(startTime + duration + 0.02);
   }
@@ -379,6 +437,7 @@ export class SynthAudioEngine implements AudioPort {
     src.connect(filter);
     filter.connect(g);
     g.connect(dest);
+    this.attachNodeCleanup(src, [src, filter, g], dest);
 
     src.start(startTime, Math.random() * 0.5);
     src.stop(startTime + duration + 0.02);
@@ -441,7 +500,11 @@ export class SynthAudioEngine implements AudioPort {
       // Ignore
     }
     if (this.ctx) {
-      void this.ctx.close();
+      try {
+        void Promise.resolve(this.ctx.close()).catch(() => {});
+      } catch {
+        // Ignore close errors
+      }
       this.ctx = null;
       this.masterGain = null;
       this.whiteNoiseBuffer = null;
