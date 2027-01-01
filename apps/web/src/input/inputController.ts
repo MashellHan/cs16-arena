@@ -214,8 +214,10 @@ export class InputController {
   private onMouseMove = (e: MouseEvent): void => {
     if (!this.pointerLocked || this.menuOpen) return;
 
-    const dx = e.movementX || 0;
-    const dy = e.movementY || 0;
+    const rawDx = e.movementX;
+    const rawDy = e.movementY;
+    const dx = Number.isFinite(rawDx) ? rawDx : 0;
+    const dy = Number.isFinite(rawDy) ? rawDy : 0;
 
     // Filter macOS WKWebView / browser initial pointer-lock jump spikes
     if (this.lockWarmupEvents > 0) {
@@ -249,6 +251,7 @@ export class InputController {
 
   private onWheel = (e: WheelEvent): void => {
     if (this.menuOpen || !this.pointerLocked) return;
+    if (!Number.isFinite(e.deltaY) || e.deltaY === 0) return;
     const now = performance.now();
     if (now - this.lastWheelAt < 90) return;
 

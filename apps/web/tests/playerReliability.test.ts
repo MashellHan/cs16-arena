@@ -114,6 +114,11 @@ describe('InputController player reliability (focus/visibility/pointer-lock)', (
     ctrl.setSensitivity(Number.NaN);
     ctrl.setLookAngles(Number.NaN, Number.POSITIVE_INFINITY);
     ctrl.applyRecoil(Number.NaN, Number.NEGATIVE_INFINITY);
+    // Non-finite mousemove & wheel deltas must never poison yaw/pitch or wheel accumulation
+    fakeDocument.pointerLockElement = fakeCanvas;
+    fakeDocument.dispatch('pointerlockchange');
+    fakeWindow.dispatch('mousemove', { movementX: Number.NaN, movementY: Number.POSITIVE_INFINITY });
+    fakeWindow.dispatch('wheel', { deltaY: Number.NaN });
     const look = ctrl.getInputState();
     expect(look.yaw).toBeCloseTo(1.25, 6);
     expect(look.pitch).toBeCloseTo(0.25, 6);

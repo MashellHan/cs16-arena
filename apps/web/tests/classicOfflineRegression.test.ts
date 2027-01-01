@@ -635,4 +635,85 @@ describe('web-classic offline asset path & map catalog regression suite', () => 
       globalThis.fetch = origFetch;
     }
   });
+
+  it('releases sticky keys, exits fullscreen, survives throwing exitPointerLock, and forwards resize on classic engine bridge', () => {
+    const origDoc = (globalThis as any).document;
+    const origWin = (globalThis as any).window;
+    const winListeners = new Map<string, Set<(ev?: any) => void>>();
+    const docListeners = new Map<string, Set<(ev?: any) => void>>();
+    const addMap = (m: Map<string, Set<(ev?: any) => void>>) => ({
+      addEventListener: (t: string, fn: (ev?: any) => void) => {
+        if (!m.has(t)) m.set(t, new Set());
+        m.get(t)!.add(fn);
+      },
+      removeEventListener: (t: string, fn: (ev?: any) => void) => {
+        m.get(t)?.delete(fn);
+      },
+      dispatch: (t: string, ev: any = {}) => {
+        for (const fn of m.get(t) ?? []) fn(ev);
+      },
+    });
+    const fakeWin = Object.assign(addMap(winListeners), { innerWidth: 1440, innerHeight: 900 });
+    let exitedFullscreen = 0;
+    const fakeDoc = Object.assign(addMap(docListeners), {
+      pointerLockElement: { id: 'canvas' },
+      fullscreenElement: { id: 'canvas' },
+      visibilityState: 'visible',
+      exitPointerLock: () => {
+        throw new Error('detached frame');
+      },
+      exitFullscreen: async () => {
+        exitedFullscreen++;
+      },
+    });
+    (globalThis as any).window = fakeWin;
+    (globalThis as any).document = fakeDoc;
+
+    try {
+      const engine = new XashClassicEngine();
+      const cmds: string[] = [];
+      const resized: Array<[number, number]> = [];
+      let quitCalled = 0;
+      const fakeCanvas = {
+        id: 'canvas',
+        parentElement: { clientWidth: 1024, clientHeight: 640 },
+        focus: () => {},
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      } as unknown as HTMLCanvasElement;
+
+      (engine as unknown as { canvas: HTMLCanvasElement; xash: unknown }).canvas = fakeCanvas;
+      (engine as unknown as { xash: unknown }).xash = {
+        running: true,
+        exited: false,
+        Cmd_ExecuteString: (c: string) => cmds.push(c),
+        quit: () => {
+          quitCalled++;
+        },
+        em: {
+          Module: {
+            setCanvasSize: (w: number, h: number) => resized.push([w, h]),
+          },
+        },
+      };
+
+      (
+        engine as unknown as { installPointerLockAndInputBridge: (c: HTMLCanvasElement) => void }
+      ).installPointerLockAndInputBridge(fakeCanvas);
+
+      // Window resize forwards CSS dimensions to Emscripten setCanvasSize
+      fakeWin.dispatch('resize');
+      expect(resized).toEqual([[1024, 640]]);
+
+      // destroy() must release sticky keys, survive throwing exitPointerLock(), exit fullscreen, and quit
+      expect(() => engine.destroy()).not.toThrow();
+      expect(cmds.some((c) => c.includes('-forward') && c.includes('-attack'))).toBe(true);
+      expect(exitedFullscreen).toBe(1);
+      expect(quitCalled).toBe(1);
+      expect(winListeners.get('resize')?.size ?? 0).toBe(0);
+    } finally {
+      (globalThis as any).document = origDoc;
+      (globalThis as any).window = origWin;
+    }
+  });
 });

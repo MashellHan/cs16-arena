@@ -102,6 +102,7 @@ input = new InputController(canvas, {
 hud.mount(hudRoot);
 
 let lastTime = performance.now();
+let rafId = 0;
 function frame(now: number): void {
   const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
   lastTime = now;
@@ -138,10 +139,18 @@ function frame(now: number): void {
   renderer.render();
   hud.render(latest, player, now / 1000);
 
-  requestAnimationFrame(frame);
+  rafId = requestAnimationFrame(frame);
 }
 
-requestAnimationFrame(frame);
+rafId = requestAnimationFrame(frame);
+
+window.addEventListener('beforeunload', () => {
+  cancelAnimationFrame(rafId);
+  input.dispose();
+  hud.dispose();
+  renderer.dispose();
+  audio.dispose();
+});
 
 // Non-intrusive QA inspection hook enabled only when ?qa=1 is passed
 if (new URLSearchParams(window.location.search).get('qa') === '1') {
