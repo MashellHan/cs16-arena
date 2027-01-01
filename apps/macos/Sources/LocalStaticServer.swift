@@ -181,7 +181,13 @@ final class LocalStaticServer {
 
         let method = String(parts[0]).uppercased()
         guard method == "GET" || method == "HEAD" else {
-            sendResponse(status: "405 Method Not Allowed", contentType: "text/plain; charset=utf-8", body: Data("Method Not Allowed".utf8), on: connection)
+            sendResponse(
+                status: "405 Method Not Allowed",
+                contentType: "text/plain; charset=utf-8",
+                body: Data("Method Not Allowed".utf8),
+                extraHeaders: ["Allow: GET, HEAD"],
+                on: connection
+            )
             return
         }
 
@@ -242,8 +248,8 @@ final class LocalStaticServer {
         let mime = Self.mimeType(forExtension: targetURL.pathExtension.lowercased())
 
         var byteRange: (start: UInt64, end: UInt64)? = nil
-        if let rawRange = rangeHeader, fileSize > 0 {
-            if let parsed = Self.parseByteRange(rawRange, fileSize: fileSize) {
+        if let rawRange = rangeHeader {
+            if fileSize > 0, let parsed = Self.parseByteRange(rawRange, fileSize: fileSize) {
                 byteRange = parsed
             } else {
                 sendResponse(
@@ -267,7 +273,7 @@ final class LocalStaticServer {
                 status: responseStatus,
                 contentType: mime,
                 body: Data(),
-                contentLengthOverride: Int(remainingBytes),
+                contentLengthOverride: remainingBytes,
                 extraHeaders: extraHeaders,
                 on: connection
             )
@@ -360,11 +366,11 @@ final class LocalStaticServer {
         status: String,
         contentType: String,
         body: Data,
-        contentLengthOverride: Int? = nil,
+        contentLengthOverride: UInt64? = nil,
         extraHeaders: [String] = [],
         on connection: NWConnection
     ) {
-        let length = UInt64(contentLengthOverride ?? body.count)
+        let length = contentLengthOverride ?? UInt64(body.count)
         var packet = buildHeaderData(
             status: status,
             contentType: contentType,

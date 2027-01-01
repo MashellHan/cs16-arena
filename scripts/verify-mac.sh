@@ -86,6 +86,27 @@ for asset, expected in [(js_match.group(1), "application/javascript"), (css_matc
         assert expected in ct, f"Unexpected Content-Type for {clean}: {ct}"
         print(f"OK {clean} -> {ct} ({len(r.read())} bytes)")
 
+# Verify HEAD returns 200 with Content-Length > 0 and empty body
+head_req = urllib.request.Request(f"http://127.0.0.1:{port}/index.html", method="HEAD")
+with urllib.request.urlopen(head_req, timeout=5) as r:
+    assert r.status == 200, f"Expected 200 for HEAD, got {r.status}"
+    cl = int(r.headers.get("Content-Length", "0"))
+    assert cl > 0, f"Expected positive Content-Length on HEAD, got {cl}"
+    body = r.read()
+    assert len(body) == 0, f"Expected empty body on HEAD, got {len(body)} bytes"
+    print(f"OK HEAD /index.html -> 200 (Content-Length: {cl}, body=0B)")
+
+# Verify unsupported HTTP method (POST) returns 405 with Allow: GET, HEAD
+post_req = urllib.request.Request(f"http://127.0.0.1:{port}/index.html", method="POST")
+try:
+    urllib.request.urlopen(post_req, timeout=5)
+    raise AssertionError("POST unexpectedly succeeded")
+except urllib.error.HTTPError as e:
+    assert e.code == 405, f"Expected 405 for POST, got {e.code}"
+    allow = e.headers.get("Allow", "")
+    assert "GET" in allow and "HEAD" in allow, f"Missing Allow header on 405: {allow}"
+    print(f"OK POST /index.html -> 405 (Allow: {allow})")
+
 # Verify /favicon.ico returns 204 instead of 404
 req = urllib.request.Request(f"http://127.0.0.1:{port}/favicon.ico")
 with urllib.request.urlopen(req, timeout=5) as r:
