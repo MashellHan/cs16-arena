@@ -55,6 +55,8 @@ export class MatchEngine implements GameplayPort {
   private nowSec = 0;
 
   private botBrain = new BotBrainManager();
+  private botUseIntent = new Set<string>();
+  private botPlantIntent = new Set<string>();
   private grenadeBags = new Map<string, Partial<Record<GrenadeKind, number>>>();
   private prevFireState = new Map<string, boolean>();
   private reloadSlotMap = new Map<string, WeaponSlot>();
@@ -165,6 +167,8 @@ export class MatchEngine implements GameplayPort {
     this.prevFireState.clear();
     this.reloadSlotMap.clear();
     this.nextFootstepAt.clear();
+    this.botUseIntent.clear();
+    this.botPlantIntent.clear();
 
     actors.push(this.createFreshActor(pTeam, 0, true));
     for (let i = 1; i < total; i++) {
@@ -204,11 +208,31 @@ export class MatchEngine implements GameplayPort {
     return this.snapshot;
   }
 
+  private sanitizeSettings(base: MatchSettings, partial: Partial<MatchSettings>): MatchSettings {
+    const clampNum = (val: number | undefined, min: number, max: number, fallback: number): number =>
+      val !== undefined && Number.isFinite(val) ? Math.max(min, Math.min(max, val)) : fallback;
+    const clampInt = (val: number | undefined, min: number, max: number, fallback: number): number =>
+      Math.round(clampNum(val, min, max, fallback));
+
+    return {
+      playerTeam: partial.playerTeam === 'CT' || partial.playerTeam === 'T' ? partial.playerTeam : base.playerTeam,
+      difficulty:
+        partial.difficulty === 'easy' || partial.difficulty === 'normal' || partial.difficulty === 'hard'
+          ? partial.difficulty
+          : base.difficulty,
+      botsPerTeam: clampInt(partial.botsPerTeam, 1, 5, base.botsPerTeam),
+      maxRounds: clampInt(partial.maxRounds, 1, 30, base.maxRounds),
+      freezeTimeSec: clampNum(partial.freezeTimeSec, 0, 30, base.freezeTimeSec),
+      roundTimeSec: clampNum(partial.roundTimeSec, 5, 300, base.roundTimeSec),
+      bombFuseSec: clampNum(partial.bombFuseSec, 1, 120, base.bombFuseSec),
+    };
+  }
+
   startMatch(partial: Partial<MatchSettings>): void {
     this.nowSec = 0;
     this.nextBombBeepAt = 0;
     this.nextPlantSoundAt = 0;
-    this.settings = { ...this.settings, ...partial };
+    this.settings = this.sanitizeSettings(this.settings, partial);
     this.grenades = [];
     this.smokes = [];
     this.snapshot = this.createEmptySnapshot();
@@ -224,11 +248,11 @@ export class MatchEngine implements GameplayPort {
 
   updateSettings(partial: Partial<MatchSettings>): void {
     const prevCount = this.settings.botsPerTeam;
-    this.settings = { ...this.settings, ...partial };
+    this.settings = this.sanitizeSettings(this.settings, partial);
     this.snapshot.settings = { ...this.settings };
     if (
       partial.botsPerTeam !== undefined &&
-      partial.botsPerTeam !== prevCount &&
+      this.settings.botsPerTeam !== prevCount &&
       this.snapshot.phase !== 'LOBBY'
     ) {
       this.reconcileBotCounts();
@@ -270,6 +294,8 @@ export class MatchEngine implements GameplayPort {
             this.prevFireState.delete(a.id);
             this.reloadSlotMap.delete(a.id);
             this.nextFootstepAt.delete(a.id);
+            this.botUseIntent.delete(a.id);
+            this.botPlantIntent.delete(a.id);
             this.snapshot.actors.splice(i, 1);
             toRemove--;
           }
@@ -630,6 +656,8 @@ export class MatchEngine implements GameplayPort {
     const player = this.getPlayer();
     const playerBlocked = this.snapshot.buyMenuOpen || this.snapshot.pauseMenuOpen;
 
+    this.botUseIntent.clear();
+    this.botPlantIntent.clear();
     for (const actor of this.snapshot.actors) {
       if (!actor.alive) continue;
 
@@ -650,6 +678,15 @@ export class MatchEngine implements GameplayPort {
             }
           : playerInput
         : this.botBrain.decideBotInput(actor, botCtx);
+
+      if (!actor.isPlayer) {
+        if (input.use && !input.fire) {
+          this.botUseIntent.add(actor.id);
+        }
+        if (input.fire && actor.activeSlot === 4) {
+          this.botPlantIntent.add(actor.id);
+        }
+      }
 
       this.stepActorFrame(actor, input, dt, callbacks);
     }
@@ -1050,6 +1087,8 @@ export class MatchEngine implements GameplayPort {
     victim.flashBlindUntil = 0;
     this.reloadSlotMap.delete(victim.id);
     this.prevFireState.delete(victim.id);
+    this.botUseIntent.delete(victim.id);
+    this.botPlantIntent.delete(victim.id);
     if (victim.isPlayer) {
       this.snapshot.buyMenuOpen = false;
     }
@@ -1466,6 +1505,7 @@ export class MatchEngine implements GameplayPort {
 
   private getLastBotPlantIntent(bot: ActorState): { fire: boolean } {
     if (bot.activeSlot !== 4 || this.snapshot.phase !== 'LIVE') return { fire: false };
+    if (!this.botPlantIntent.has(bot.id)) return { fire: false };
     const map = this.physics.getMap();
     const inSite = map.bombSites.some(
       (s) =>
@@ -1481,11 +1521,13 @@ export class MatchEngine implements GameplayPort {
 
   private isBotDefusing(bot: ActorState): boolean {
     if (!this.snapshot.bomb.position || this.snapshot.phase !== 'BOMB_PLANTED') return false;
+    if (!this.botUseIntent.has(bot.id)) return false;
     const d = Math.hypot(
       bot.position.x - this.snapshot.bomb.position.x,
       bot.position.z - this.snapshot.bomb.position.z
     );
-    return d <= 2.4 && bot.crouching;
+    const dy = Math.abs(bot.position.y - this.snapshot.bomb.position.y);
+    return d <= 2.4 && dy <= 2.2;
   }
 
   private evaluateLiveWinConditions(callbacks: {
@@ -1734,6 +1776,8 @@ export class MatchEngine implements GameplayPort {
     this.reloadSlotMap.clear();
     this.prevFireState.clear();
     this.nextFootstepAt.clear();
+    this.botUseIntent.clear();
+    this.botPlantIntent.clear();
     this.assignC4ToRandomT();
     this.botBrain.resetForRound(this.snapshot.roundNumber, this.snapshot.actors, map);
   }
