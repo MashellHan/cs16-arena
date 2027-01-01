@@ -230,43 +230,61 @@ function openAssetDb(): Promise<IDBDatabase> {
 }
 
 export async function getCachedAssetMeta(): Promise<ClassicAssetMeta | null> {
+  let db: IDBDatabase | null = null;
   try {
-    const db = await openAssetDb();
+    db = await openAssetDb();
+    const activeDb = db;
     return await withTimeout(
       new Promise<ClassicAssetMeta | null>((resolve) => {
-        const tx = db.transaction(IDB_STORE, 'readonly');
+        const tx = activeDb.transaction(IDB_STORE, 'readonly');
         const req = tx.objectStore(IDB_STORE).get(IDB_KEY);
         req.onsuccess = () => {
           const val = req.result as StoredArchiveRecord | undefined;
           resolve(val?.meta ?? null);
         };
         req.onerror = () => resolve(null);
-        tx.oncomplete = () => db.close();
+        tx.onerror = () => resolve(null);
+        tx.onabort = () => resolve(null);
       }),
       IDB_TIMEOUT_MS,
       null
     );
   } catch {
     return null;
+  } finally {
+    try {
+      db?.close();
+    } catch {
+      // Ignore close errors
+    }
   }
 }
 
 export async function clearAssetCache(): Promise<void> {
+  let db: IDBDatabase | null = null;
   try {
-    const db = await openAssetDb();
+    db = await openAssetDb();
+    const activeDb = db;
     await withTimeout(
       new Promise<void>((resolve) => {
-        const tx = db.transaction(IDB_STORE, 'readwrite');
+        const tx = activeDb.transaction(IDB_STORE, 'readwrite');
         const req = tx.objectStore(IDB_STORE).clear();
-        req.onsuccess = () => resolve();
+        tx.oncomplete = () => resolve();
         req.onerror = () => resolve();
-        tx.oncomplete = () => db.close();
+        tx.onerror = () => resolve();
+        tx.onabort = () => resolve();
       }),
       IDB_TIMEOUT_MS,
       undefined
     );
   } catch {
     // Ignore if IDB unavailable
+  } finally {
+    try {
+      db?.close();
+    } catch {
+      // Ignore close errors
+    }
   }
 }
 
@@ -696,6 +714,11 @@ export class XashClassicEngine implements ClassicEnginePort {
         });
         const rangeType = (rangeRes.headers.get('content-type') ?? '').toLowerCase();
         const rangeLen = rangeRes.headers.get('content-length');
+        try {
+          void rangeRes.body?.cancel?.().catch?.(() => {});
+        } catch {
+          // Ignore stream cancel errors
+        }
         return (
           (rangeRes.ok || rangeRes.status === 206) &&
           !rangeType.includes('text/html') &&
@@ -874,6 +897,9 @@ export class XashClassicEngine implements ClassicEnginePort {
     }
 
     const meta = collectMapsAndMeta(files, 'local-folder', totalBytes);
+    if (!meta.hasCstrike && !meta.hasValve) {
+      throw new Error('所选目录中未找到 valve/ 或 cstrike/ 下的有效 CS 1.6 资源文件');
+    }
     this.assets = { meta, files };
 
     // Pack & cache in background chunks without blocking boot()

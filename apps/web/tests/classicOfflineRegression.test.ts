@@ -716,4 +716,76 @@ describe('web-classic offline asset path & map catalog regression suite', () => 
       (globalThis as any).window = origWin;
     }
   });
+
+  it('closes IDB handles on aborted transactions and cancels Range probe body stream', async () => {
+    const origIdb = (globalThis as any).indexedDB;
+    const origFetch = globalThis.fetch;
+    let dbClosed = 0;
+
+    const fakeDb = {
+      objectStoreNames: { contains: () => true },
+      createObjectStore: () => {},
+      close: () => {
+        dbClosed++;
+      },
+      transaction: () => {
+        const tx: any = {
+          oncomplete: null,
+          onerror: null,
+          onabort: null,
+          objectStore: () => ({
+            get: () => {
+              const req: any = { onsuccess: null, onerror: null };
+              queueMicrotask(() => tx.onabort?.());
+              return req;
+            },
+            clear: () => {
+              const req: any = { onsuccess: null, onerror: null };
+              queueMicrotask(() => tx.onabort?.());
+              return req;
+            },
+          }),
+        };
+        return tx;
+      },
+    };
+    (globalThis as any).indexedDB = {
+      open: () => {
+        const req: any = { result: fakeDb, onupgradeneeded: null, onsuccess: null, onerror: null };
+        queueMicrotask(() => req.onsuccess?.());
+        return req;
+      },
+    };
+
+    let bodyCanceled = 0;
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const method = (init?.method ?? 'GET').toUpperCase();
+      if (method === 'HEAD') {
+        return new Response(null, { status: 405 });
+      }
+      return {
+        ok: true,
+        status: 206,
+        headers: new Headers({ 'content-type': 'application/zip', 'content-length': '4' }),
+        body: {
+          cancel: async () => {
+            bodyCanceled++;
+          },
+        },
+      } as unknown as Response;
+    }) as typeof fetch;
+
+    try {
+      const engine = new XashClassicEngine();
+      await engine.clearCache();
+      expect(dbClosed).toBe(1);
+
+      const ok = await engine.probeLocalArchive('game-assets/valve.zip', 'http://127.0.0.1:4174/');
+      expect(ok).toBe(true);
+      expect(bodyCanceled).toBe(1);
+    } finally {
+      (globalThis as any).indexedDB = origIdb;
+      globalThis.fetch = origFetch;
+    }
+  });
 });
