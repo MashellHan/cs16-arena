@@ -191,10 +191,11 @@ final class LocalStaticServer {
             return
         }
 
+        let isHead = method == "HEAD"
         let rawTarget = String(parts[1])
         let pathOnly = rawTarget.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? "/"
         guard let decodedPath = pathOnly.removingPercentEncoding else {
-            sendResponse(status: "400 Bad Request", contentType: "text/plain; charset=utf-8", body: Data("Bad Request".utf8), on: connection)
+            sendResponse(status: "400 Bad Request", contentType: "text/plain; charset=utf-8", body: Data("Bad Request".utf8), suppressBody: isHead, on: connection)
             return
         }
 
@@ -209,7 +210,7 @@ final class LocalStaticServer {
         let candidateURL = rootURL.appendingPathComponent(relativePath).standardizedFileURL
         let rootPrefix = rootURL.path.hasSuffix("/") ? rootURL.path : rootURL.path + "/"
         guard candidateURL.path == rootURL.path || candidateURL.path.hasPrefix(rootPrefix) else {
-            sendResponse(status: "403 Forbidden", contentType: "text/plain; charset=utf-8", body: Data("Forbidden".utf8), on: connection)
+            sendResponse(status: "403 Forbidden", contentType: "text/plain; charset=utf-8", body: Data("Forbidden".utf8), suppressBody: isHead, on: connection)
             return
         }
 
@@ -229,7 +230,7 @@ final class LocalStaticServer {
         let resolvedRootPrefix = resolvedRoot.hasSuffix("/") ? resolvedRoot : resolvedRoot + "/"
         let resolvedTarget = targetURL.resolvingSymlinksInPath().path
         guard resolvedTarget == resolvedRoot || resolvedTarget.hasPrefix(resolvedRootPrefix) else {
-            sendResponse(status: "403 Forbidden", contentType: "text/plain; charset=utf-8", body: Data("Forbidden".utf8), on: connection)
+            sendResponse(status: "403 Forbidden", contentType: "text/plain; charset=utf-8", body: Data("Forbidden".utf8), suppressBody: isHead, on: connection)
             return
         }
 
@@ -240,7 +241,7 @@ final class LocalStaticServer {
                 sendResponse(status: "204 No Content", contentType: "image/x-icon", body: Data(), contentLengthOverride: 0, on: connection)
                 return
             }
-            sendResponse(status: "404 Not Found", contentType: "text/plain; charset=utf-8", body: Data("Not Found".utf8), on: connection)
+            sendResponse(status: "404 Not Found", contentType: "text/plain; charset=utf-8", body: Data("Not Found".utf8), suppressBody: isHead, on: connection)
             return
         }
 
@@ -257,6 +258,7 @@ final class LocalStaticServer {
                     contentType: "text/plain; charset=utf-8",
                     body: Data("Range Not Satisfiable".utf8),
                     extraHeaders: ["Content-Range: bytes */\(fileSize)"],
+                    suppressBody: isHead,
                     on: connection
                 )
                 return
@@ -268,20 +270,21 @@ final class LocalStaticServer {
         let remainingBytes: UInt64 = byteRange != nil ? (byteRange!.end - byteRange!.start + 1) : fileSize
         let extraHeaders = byteRange != nil ? ["Content-Range: bytes \(byteRange!.start)-\(byteRange!.end)/\(fileSize)"] : []
 
-        if method == "HEAD" || remainingBytes == 0 {
+        if isHead || remainingBytes == 0 {
             sendResponse(
                 status: responseStatus,
                 contentType: mime,
                 body: Data(),
                 contentLengthOverride: remainingBytes,
                 extraHeaders: extraHeaders,
+                suppressBody: true,
                 on: connection
             )
             return
         }
 
         guard let fileHandle = try? FileHandle(forReadingFrom: targetURL) else {
-            sendResponse(status: "500 Internal Server Error", contentType: "text/plain; charset=utf-8", body: Data("Read Error".utf8), on: connection)
+            sendResponse(status: "500 Internal Server Error", contentType: "text/plain; charset=utf-8", body: Data("Read Error".utf8), suppressBody: isHead, on: connection)
             return
         }
 
@@ -290,7 +293,7 @@ final class LocalStaticServer {
                 try fileHandle.seek(toOffset: startOffset)
             } catch {
                 try? fileHandle.close()
-                sendResponse(status: "500 Internal Server Error", contentType: "text/plain; charset=utf-8", body: Data("Seek Error".utf8), on: connection)
+                sendResponse(status: "500 Internal Server Error", contentType: "text/plain; charset=utf-8", body: Data("Seek Error".utf8), suppressBody: isHead, on: connection)
                 return
             }
         }
@@ -320,8 +323,16 @@ final class LocalStaticServer {
             return
         }
         let readLen = Int(min(UInt64(Self.streamChunkSize), remaining))
-        let chunk: Data = autoreleasepool {
-            fileHandle.readData(ofLength: readLen)
+        let chunk: Data
+        do {
+            let readData = try autoreleasepool {
+                try fileHandle.read(upToCount: readLen)
+            }
+            chunk = readData ?? Data()
+        } catch {
+            try? fileHandle.close()
+            connection.cancel()
+            return
         }
         if chunk.isEmpty {
             try? fileHandle.close()
@@ -368,6 +379,7 @@ final class LocalStaticServer {
         body: Data,
         contentLengthOverride: UInt64? = nil,
         extraHeaders: [String] = [],
+        suppressBody: Bool = false,
         on connection: NWConnection
     ) {
         let length = contentLengthOverride ?? UInt64(body.count)
@@ -377,7 +389,7 @@ final class LocalStaticServer {
             contentLength: length,
             extraHeaders: extraHeaders
         )
-        if !body.isEmpty {
+        if !suppressBody && !body.isEmpty {
             packet.append(body)
         }
 
