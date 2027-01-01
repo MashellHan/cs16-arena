@@ -1413,11 +1413,31 @@ export class XashClassicEngine implements ClassicEnginePort {
       if (e.target === canvas) e.preventDefault();
     };
 
+    // 3. Re-focusing or resizing window clears stale pointer-lock warmup and ensures clean canvas viewport
+    const onResize = (): void => {
+      if (!this.isRunning() || !this.canvas) return;
+      const parent = this.canvas.parentElement;
+      const cssW = parent?.clientWidth || window.innerWidth;
+      const cssH = parent?.clientHeight || window.innerHeight;
+      if (cssW > 0 && cssH > 0) {
+        const setSize = (this.xash?.em?.Module as { setCanvasSize?: (w: number, h: number) => void } | undefined)
+          ?.setCanvasSize;
+        if (typeof setSize === 'function') {
+          try {
+            setSize(Math.round(cssW), Math.round(cssH));
+          } catch {
+            // Ignore resize errors during teardown
+          }
+        }
+      }
+    };
+
     document.addEventListener('pointerlockchange', onPointerLockChange);
     document.addEventListener('webkitpointerlockchange', onPointerLockChange);
     document.addEventListener('pointerlockerror', onPointerLockError);
     document.addEventListener('visibilitychange', onVisibilityChange);
     window.addEventListener('blur', onWindowBlur);
+    window.addEventListener('resize', onResize);
     canvas.addEventListener('click', onCanvasClick);
     window.addEventListener('keydown', onKeyDown);
     canvas.addEventListener('contextmenu', onContextMenu);
@@ -1428,6 +1448,7 @@ export class XashClassicEngine implements ClassicEnginePort {
       document.removeEventListener('pointerlockerror', onPointerLockError);
       document.removeEventListener('visibilitychange', onVisibilityChange);
       window.removeEventListener('blur', onWindowBlur);
+      window.removeEventListener('resize', onResize);
       canvas.removeEventListener('click', onCanvasClick);
       window.removeEventListener('keydown', onKeyDown);
       canvas.removeEventListener('contextmenu', onContextMenu);
@@ -1464,10 +1485,14 @@ export class XashClassicEngine implements ClassicEnginePort {
       webkitPointerLockElement?: Element | null;
       webkitExitPointerLock?: () => void;
     };
-    if (document.pointerLockElement && document.exitPointerLock) {
-      document.exitPointerLock();
-    } else if (doc.webkitPointerLockElement && doc.webkitExitPointerLock) {
-      doc.webkitExitPointerLock();
+    try {
+      if (document.pointerLockElement && document.exitPointerLock) {
+        document.exitPointerLock();
+      } else if (doc.webkitPointerLockElement && doc.webkitExitPointerLock) {
+        doc.webkitExitPointerLock();
+      }
+    } catch {
+      // Ignore pointer lock exit errors during teardown/detached frames
     }
   }
 
@@ -1581,7 +1606,26 @@ export class XashClassicEngine implements ClassicEnginePort {
     this.cancelPendingDirCache();
     for (const fn of this.cleanupListeners) fn();
     this.cleanupListeners = [];
+    if (this.xash && !this.xash.exited) {
+      this.releaseStickyInputs();
+    }
     this.exitPointerLock();
+    // Exit fullscreen cleanly if the canvas or its container is currently fullscreen
+    if (typeof document !== 'undefined') {
+      const doc = document as Document & {
+        webkitFullscreenElement?: Element | null;
+        webkitExitFullscreen?: () => Promise<void> | void;
+      };
+      try {
+        if (document.fullscreenElement && document.exitFullscreen) {
+          void Promise.resolve(document.exitFullscreen()).catch(() => {});
+        } else if (doc.webkitFullscreenElement && doc.webkitExitFullscreen) {
+          void Promise.resolve(doc.webkitExitFullscreen()).catch(() => {});
+        }
+      } catch {
+        // Ignore fullscreen exit errors during teardown
+      }
+    }
     if (this.xash) {
       try {
         this.xash.quit();
