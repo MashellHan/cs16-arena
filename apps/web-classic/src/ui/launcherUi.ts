@@ -1076,10 +1076,25 @@ export function mountClassicApp(root: HTMLElement, engine: ClassicEnginePort): (
   });
 
   root.querySelector('#btn-ig-clear-cache')?.addEventListener('click', () => {
-    void engine.clearCache().then(() => {
-      state.assetsMeta = null;
-      appendLog('[Launcher] IndexedDB asset cache cleared.');
-    });
+    if (state.isBusy) return;
+    void (async () => {
+      state.isBusy = true;
+      renderAssetStatus();
+      try {
+        await engine.clearCache();
+        if (disposed) return;
+        state.assetsMeta = null;
+        appendLog('[Launcher] IndexedDB asset cache cleared.');
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        appendLog(`[Launcher] Clear cache failed: ${msg}`);
+      } finally {
+        if (!disposed) {
+          state.isBusy = false;
+          renderAssetStatus();
+        }
+      }
+    })();
   });
 
   const toggleCollapse = () => {
@@ -1094,6 +1109,7 @@ export function mountClassicApp(root: HTMLElement, engine: ClassicEnginePort): (
     engine.exitPointerLock();
     engine.destroy();
     state.isRunning = false;
+    state.topbarCollapsed = false;
     state.consoleOpen = false;
     state.keybindsOpen = false;
     renderViewState();
