@@ -551,4 +551,62 @@ describe('MatchEngine state-machine boundary fixes', () => {
     expect(engine.buyEquipment('kevlar')).toEqual({ ok: false, reason: 'Not in round' });
     expect(player.money).toBe(10000);
   });
+
+  it('requires real bot use-intent to defuse C4 (ignoring combat crouch) and clamps invalid MatchSettings', () => {
+    const physics = new BasicPhysicsEngine();
+    const engine = new MatchEngine(physics);
+    const siteB = physics.getMap().bombSites.find((s) => s.id === 'B')!;
+
+    // 1. Invalid / non-finite MatchSettings must be sanitized instead of poisoning round timers or counts
+    engine.startMatch({
+      playerTeam: 'T',
+      botsPerTeam: Number.NaN,
+      maxRounds: -5,
+      freezeTimeSec: Number.POSITIVE_INFINITY,
+      roundTimeSec: 0,
+      bombFuseSec: -10,
+    });
+    const sanitized = engine.getSnapshot().settings;
+    expect(sanitized.botsPerTeam).toBe(5);
+    expect(sanitized.maxRounds).toBe(1);
+    expect(Number.isFinite(sanitized.freezeTimeSec)).toBe(true);
+    expect(sanitized.roundTimeSec).toBe(5);
+    expect(sanitized.bombFuseSec).toBe(1);
+
+    // 2. CT bot crouching right next to planted C4 while fighting an enemy must NOT defuse without use=true
+    engine.startMatch({
+      playerTeam: 'T',
+      botsPerTeam: 1,
+      maxRounds: 4,
+      freezeTimeSec: 0.05,
+      bombFuseSec: 40,
+    });
+    engine.tick(0.1, makeInput(), noopCallbacks);
+
+    const snap = engine.getSnapshot();
+    const tPlayer = snap.actors.find((a) => a.isPlayer)!;
+    const ctBot = snap.actors.find((a) => a.team === 'CT')!;
+
+    snap.phase = 'BOMB_PLANTED';
+    snap.phaseTimeRemainingSec = 30;
+    snap.bomb.planted = true;
+    snap.bomb.site = 'B';
+    snap.bomb.position = { ...siteB.center };
+    snap.bomb.remainingSec = 30;
+
+    // Place CT bot right on the bomb, crouched, facing visible T player 5m away -> bot chooses combat (use=false)
+    ctBot.position = { ...siteB.center };
+    ctBot.crouching = true;
+    ctBot.yaw = 0; // facing -Z
+    tPlayer.position = { x: siteB.center.x, y: siteB.center.y, z: siteB.center.z - 5 };
+    engine.tick(0.05, makeInput(), noopCallbacks);
+    expect(snap.bomb.defusingActorId).toBeNull();
+    expect(snap.bomb.defuseProgress).toBe(0);
+
+    // Move T player far out of sight so CT bot intentionally engages defusal (use=true)
+    tPlayer.position = { x: 42, y: 0, z: 45 };
+    engine.tick(0.05, makeInput(), noopCallbacks);
+    expect(snap.bomb.defusingActorId).toBe(ctBot.id);
+    expect(snap.bomb.defuseProgress).toBeGreaterThan(0);
+  });
 });
