@@ -241,8 +241,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
         case "requestPointerLock":
             // If native WebKit pointer lock didn't engage, activate CGAssociateMouseAndMouseCursorPosition fallback
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { [weak self] in
-                guard let self = self else { return }
-                if !self.webKitNativePointerLocked && self.window.isKeyWindow {
+                guard let self = self, self.window != nil, self.webView != nil else { return }
+                if !self.webKitNativePointerLocked && self.window.isKeyWindow && NSApp.isActive {
                     self.engageNativePointerLock()
                 }
             }
