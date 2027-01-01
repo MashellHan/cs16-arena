@@ -72,6 +72,11 @@ port = $PORT
 with urllib.request.urlopen(f"http://127.0.0.1:{port}/index.html", timeout=5) as r:
     assert r.status == 200
     assert "text/html" in r.headers.get("Content-Type", "")
+    coop = r.headers.get("Cross-Origin-Opener-Policy", "")
+    coep = r.headers.get("Cross-Origin-Embedder-Policy", "")
+    assert coop == "same-origin", f"Unexpected COOP header: {coop}"
+    assert coep == "credentialless", f"Unexpected COEP header: {coep}"
+    print(f"OK COOP/COEP headers -> {coop} / {coep}")
     html = r.read().decode("utf-8")
 
 js_match = re.search(r'src="([^"]+\.js)"', html)
@@ -95,6 +100,17 @@ with urllib.request.urlopen(head_req, timeout=5) as r:
     body = r.read()
     assert len(body) == 0, f"Expected empty body on HEAD, got {len(body)} bytes"
     print(f"OK HEAD /index.html -> 200 (Content-Length: {cl}, body=0B)")
+
+# Verify HEAD on missing file returns 404 with empty body (RFC 9110 §9.3.2)
+head404_req = urllib.request.Request(f"http://127.0.0.1:{port}/nonexistent-probe.txt", method="HEAD")
+try:
+    urllib.request.urlopen(head404_req, timeout=5)
+    raise AssertionError("HEAD on missing file unexpectedly succeeded")
+except urllib.error.HTTPError as e:
+    assert e.code == 404, f"Expected 404 for HEAD missing file, got {e.code}"
+    body = e.read()
+    assert len(body) == 0, f"Expected empty body on HEAD 404, got {len(body)} bytes"
+    print("OK HEAD /nonexistent-probe.txt -> 404 (body=0B)")
 
 # Verify unsupported HTTP method (POST) returns 405 with Allow: GET, HEAD
 post_req = urllib.request.Request(f"http://127.0.0.1:{port}/index.html", method="POST")
