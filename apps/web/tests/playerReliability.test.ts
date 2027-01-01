@@ -275,4 +275,107 @@ describe('SynthAudioEngine unlock & mute reliability', () => {
       )
     ).toEqual({ price: 3100, disabledReason: null });
   });
+
+  it('disconnects transient Web Audio nodes on ended and guards non-finite spatial inputs', async () => {
+    const gains: Array<{ gain: { value: number; setValueAtTime: any; exponentialRampToValueAtTime: any }; connect: any; disconnect: any }> = [];
+    const panners: Array<{ pan: { value: number }; connect: any; disconnect: any }> = [];
+    const oscs: Array<{ type: string; frequency: any; connect: any; disconnect: any; start: any; stop: any; onended: ((ev: any) => void) | null }> = [];
+    const sources: Array<{ buffer: any; connect: any; disconnect: any; start: any; stop: any; onended: ((ev: any) => void) | null }> = [];
+    const filters: Array<{ type: string; frequency: any; Q: { value: number }; connect: any; disconnect: any }> = [];
+
+    const fakeCtx = {
+      state: 'running',
+      sampleRate: 8000,
+      destination: {},
+      currentTime: 1.0,
+      createGain: vi.fn(() => {
+        const g = {
+          gain: { value: 0, setValueAtTime: vi.fn(), exponentialRampToValueAtTime: vi.fn() },
+          connect: vi.fn(),
+          disconnect: vi.fn(),
+        };
+        gains.push(g);
+        return g;
+      }),
+      createStereoPanner: vi.fn(() => {
+        const p = { pan: { value: 0 }, connect: vi.fn(), disconnect: vi.fn() };
+        panners.push(p);
+        return p;
+      }),
+      createOscillator: vi.fn(() => {
+        const o = {
+          type: 'sine',
+          frequency: { setValueAtTime: vi.fn(), exponentialRampToValueAtTime: vi.fn() },
+          connect: vi.fn(),
+          disconnect: vi.fn(),
+          start: vi.fn(),
+          stop: vi.fn(),
+          onended: null as ((ev: any) => void) | null,
+        };
+        oscs.push(o);
+        return o;
+      }),
+      createBufferSource: vi.fn(() => {
+        const s = {
+          buffer: null,
+          connect: vi.fn(),
+          disconnect: vi.fn(),
+          start: vi.fn(),
+          stop: vi.fn(),
+          onended: null as ((ev: any) => void) | null,
+        };
+        sources.push(s);
+        return s;
+      }),
+      createBiquadFilter: vi.fn(() => {
+        const f = {
+          type: 'bandpass',
+          frequency: { setValueAtTime: vi.fn() },
+          Q: { value: 1 },
+          connect: vi.fn(),
+          disconnect: vi.fn(),
+        };
+        filters.push(f);
+        return f;
+      }),
+      createBuffer: vi.fn(() => ({ getChannelData: () => new Float32Array(16000) })),
+      resume: vi.fn().mockResolvedValue(undefined),
+      close: vi.fn().mockRejectedValue(new Error('already closed')),
+    };
+
+    (globalThis as any).window = {
+      AudioContext: vi.fn(function () {
+        return fakeCtx;
+      }),
+    };
+
+    const audio = new SynthAudioEngine();
+    await audio.unlock();
+
+    // Non-finite position / yaw / volume must never write NaN into GainNode or StereoPannerNode
+    audio.play(
+      { type: 'hit_flesh', position: { x: Number.NaN, y: 0, z: 5 }, volume: Number.NaN },
+      { x: 0, y: 0, z: 0 },
+      Number.POSITIVE_INFINITY
+    );
+    expect(panners.length).toBe(1);
+    expect(Number.isFinite(panners[0].pan.value)).toBe(true);
+    expect(Number.isFinite(gains[1].gain.value)).toBe(true);
+
+    // Firing onended on all transient sources must disconnect osc, buffer source, filter, gain, and spatial bus
+    expect(oscs.length).toBe(1);
+    expect(sources.length).toBe(1);
+    oscs[0].onended?.({});
+    expect(oscs[0].disconnect).toHaveBeenCalledTimes(1);
+    expect(panners[0].disconnect).not.toHaveBeenCalled();
+
+    sources[0].onended?.({});
+    expect(sources[0].disconnect).toHaveBeenCalledTimes(1);
+    expect(filters[0].disconnect).toHaveBeenCalledTimes(1);
+    expect(gains[1].disconnect).toHaveBeenCalledTimes(1);
+    expect(panners[0].disconnect).toHaveBeenCalledTimes(1);
+
+    // dispose() must swallow rejected ctx.close() cleanly
+    expect(() => audio.dispose()).not.toThrow();
+  });
 });
