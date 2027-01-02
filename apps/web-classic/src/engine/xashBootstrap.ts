@@ -389,21 +389,25 @@ async function readArchiveChunksFromIndexedDB(): Promise<{
   totalBytes: number;
   expectedTotalBytes?: number;
 } | null> {
+  let db: IDBDatabase | null = null;
+  let shouldClear = false;
   try {
-    const db = await openAssetDb();
+    db = await openAssetDb();
+    const activeDb = db;
     const metaRec = await withTimeout(
       new Promise<StoredArchiveRecord | null>((resolve) => {
-        const tx = db.transaction(IDB_STORE, 'readonly');
+        const tx = activeDb.transaction(IDB_STORE, 'readonly');
         const req = tx.objectStore(IDB_STORE).get(IDB_KEY);
         req.onsuccess = () => resolve((req.result as StoredArchiveRecord | undefined) ?? null);
         req.onerror = () => resolve(null);
+        tx.onerror = () => resolve(null);
+        tx.onabort = () => resolve(null);
       }),
       IDB_TIMEOUT_MS,
       null
     );
 
     if (!metaRec) {
-      db.close();
       return null;
     }
 
@@ -412,13 +416,11 @@ async function readArchiveChunksFromIndexedDB(): Promise<{
       typeof metaRec.meta.sourceName === 'string' &&
       Array.isArray(metaRec.meta.maps);
     if (!validMeta) {
-      db.close();
-      await clearAssetCache();
+      shouldClear = true;
       return null;
     }
 
     if (metaRec.archiveBytes) {
-      db.close();
       return {
         meta: metaRec.meta,
         chunks: [new Uint8Array(metaRec.archiveBytes)],
@@ -429,8 +431,7 @@ async function readArchiveChunksFromIndexedDB(): Promise<{
 
     const chunkCount = metaRec.chunkCount ?? 0;
     if (!Number.isInteger(chunkCount) || chunkCount <= 0) {
-      db.close();
-      await clearAssetCache();
+      shouldClear = true;
       return null;
     }
 
@@ -439,17 +440,18 @@ async function readArchiveChunksFromIndexedDB(): Promise<{
     for (let i = 0; i < chunkCount; i++) {
       const buf = await withTimeout(
         new Promise<ArrayBuffer | null>((resolve) => {
-          const tx = db.transaction(IDB_STORE, 'readonly');
+          const tx = activeDb.transaction(IDB_STORE, 'readonly');
           const req = tx.objectStore(IDB_STORE).get(`${IDB_KEY}:chunk:${i}`);
           req.onsuccess = () => resolve((req.result as ArrayBuffer | undefined) ?? null);
           req.onerror = () => resolve(null);
+          tx.onerror = () => resolve(null);
+          tx.onabort = () => resolve(null);
         }),
         IDB_TIMEOUT_MS,
         null
       );
       if (!buf) {
-        db.close();
-        await clearAssetCache();
+        shouldClear = true;
         return null;
       }
       const u8 = new Uint8Array(buf);
@@ -457,7 +459,6 @@ async function readArchiveChunksFromIndexedDB(): Promise<{
       totalBytes += u8.byteLength;
     }
 
-    db.close();
     return {
       meta: metaRec.meta,
       chunks,
@@ -466,6 +467,15 @@ async function readArchiveChunksFromIndexedDB(): Promise<{
     };
   } catch {
     return null;
+  } finally {
+    try {
+      db?.close();
+    } catch {
+      // Ignore close errors
+    }
+    if (shouldClear) {
+      await clearAssetCache();
+    }
   }
 }
 
@@ -971,14 +981,18 @@ export class XashClassicEngine implements ClassicEnginePort {
     this.canvas = canvas;
     this.useYaPB = useYaPBRuntime;
     this.currentMap = map;
+    const myBootGen = ++this.bootGeneration;
 
     // If assets were previously drained into MEMFS on an earlier boot, re-load them cleanly
     if (this.assets && this.assets.files.size === 0) {
       const cached = await this.loadAssetsFromCache();
+      if (this.bootGeneration !== myBootGen) return;
       if (!cached) {
         const hasLocal = await this.probeLocalArchive('game-assets/valve.zip', engineBaseUrl);
+        if (this.bootGeneration !== myBootGen) return;
         if (hasLocal) {
           await this.loadAssetsFromUrl('game-assets/valve.zip', engineBaseUrl);
+          if (this.bootGeneration !== myBootGen) return;
         }
       }
       if (this.assets && this.assets.files.size === 0) {
@@ -1097,7 +1111,6 @@ export class XashClassicEngine implements ClassicEnginePort {
     });
 
     this.xash = xash;
-    const myBootGen = ++this.bootGeneration;
     try {
       await xash.init();
       if (this.bootGeneration !== myBootGen) {
