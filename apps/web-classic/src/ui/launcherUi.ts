@@ -468,8 +468,9 @@ export function mountClassicApp(root: HTMLElement, engine: ClassicEnginePort): (
 
   function renderMapGroups(): void {
     const maps = state.assetsMeta?.maps ?? ['de_dust2'];
-    if (state.assetsMeta && state.assetsMeta.maps.length > 0 && !maps.includes(state.selectedMap)) {
-      state.selectedMap = pickDefaultMap(maps);
+    if (state.assetsMeta && state.assetsMeta.maps.length > 0) {
+      const matched = maps.find((m) => m.toLowerCase() === state.selectedMap.toLowerCase());
+      state.selectedMap = matched ?? pickDefaultMap(maps);
     }
 
     const groups = groupMapsByMission(maps);
@@ -697,9 +698,8 @@ export function mountClassicApp(root: HTMLElement, engine: ClassicEnginePort): (
       if (!state.assetsMeta && state.localArchiveReady) {
         const meta = await engine.loadAssetsFromUrl('game-assets/valve.zip');
         state.assetsMeta = meta;
-        if (!meta.maps.includes(state.selectedMap)) {
-          state.selectedMap = pickDefaultMap(meta.maps);
-        }
+        const matched = meta.maps.find((m) => m.toLowerCase() === state.selectedMap.toLowerCase());
+        state.selectedMap = matched ?? pickDefaultMap(meta.maps);
         renderMapGroups();
       }
 

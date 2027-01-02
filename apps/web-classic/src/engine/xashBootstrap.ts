@@ -89,6 +89,7 @@ function resolveUrl(relPath: string, baseUrl?: string): string {
 }
 
 export function normalizeGameAssetPath(rawPath: string): string | null {
+  if (/[\x00-\x1f]/.test(rawPath)) return null;
   const slash = rawPath.replace(/\\/g, '/').replace(/^\/+/, '');
   if (!slash || slash.endsWith('/')) return null;
 

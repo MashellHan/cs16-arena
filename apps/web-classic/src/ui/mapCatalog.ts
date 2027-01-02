@@ -30,10 +30,11 @@ const MAP_HINTS: Record<string, string> = {
 };
 
 export function classifyMap(mapName: string): MapDisplayInfo {
-  const lower = mapName.toLowerCase();
+  const cleanName = mapName.trim() || 'de_dust2';
+  const lower = cleanName.toLowerCase();
   if (lower.startsWith('de_')) {
     return {
-      name: mapName,
+      name: cleanName,
       category: 'de',
       modeLabel: '爆破任务 (Bomb Defusal)',
       objectiveHint: MAP_HINTS[lower] ?? 'T 安放 C4 爆破包点 / CT 守点与拆包',
@@ -41,7 +42,7 @@ export function classifyMap(mapName: string): MapDisplayInfo {
   }
   if (lower.startsWith('cs_')) {
     return {
-      name: mapName,
+      name: cleanName,
       category: 'cs',
       modeLabel: '人质解救 (Hostage Rescue)',
       objectiveHint: MAP_HINTS[lower] ?? 'CT 接近人质按 E 护送至撤离点 / T 防守',
@@ -49,14 +50,14 @@ export function classifyMap(mapName: string): MapDisplayInfo {
   }
   if (lower.startsWith('as_')) {
     return {
-      name: mapName,
+      name: cleanName,
       category: 'as',
       modeLabel: 'VIP 暗杀护送 (Assassination)',
       objectiveHint: MAP_HINTS[lower] ?? 'CT 护送 VIP 至直升机撤离点 / T 截杀',
     };
   }
   return {
-    name: mapName,
+    name: cleanName,
     category: 'other',
     modeLabel: '自定义 / 对战地图',
     objectiveHint: MAP_HINTS[lower] ?? '经典对抗 / 死斗训练地图',
@@ -122,9 +123,10 @@ export function groupMapsByMission(maps: string[]): MissionCategoryGroup[] {
 }
 
 export function pickDefaultMap(maps: string[]): string {
-  const dust2 = maps.find((m) => m.toLowerCase() === 'de_dust2');
+  const clean = maps.map((m) => m.trim()).filter(Boolean);
+  const dust2 = clean.find((m) => m.toLowerCase() === 'de_dust2');
   if (dust2) return dust2;
-  const firstDe = maps.find((m) => m.toLowerCase().startsWith('de_'));
+  const firstDe = clean.find((m) => m.toLowerCase().startsWith('de_'));
   if (firstDe) return firstDe;
-  return maps[0] ?? 'de_dust2';
+  return clean[0] ?? 'de_dust2';
 }
