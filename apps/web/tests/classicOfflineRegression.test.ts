@@ -797,4 +797,84 @@ describe('web-classic offline asset path & map catalog regression suite', () => 
     expect(classifyMap('  de_dust2  ')).toMatchObject({ name: 'de_dust2', category: 'de' });
     expect(classifyMap('   ')).toMatchObject({ name: 'de_dust2', category: 'de' });
   });
+
+  it('closes IDB handles on aborted cache reads and cancels boot when destroy() runs during asset rehydration', async () => {
+    const origIdb = (globalThis as any).indexedDB;
+    const origFetch = globalThis.fetch;
+    let dbClosed = 0;
+
+    // 1. Aborted read transaction inside readArchiveChunksFromIndexedDB must resolve fast and close db
+    const fakeDb = {
+      objectStoreNames: { contains: () => true },
+      createObjectStore: () => {},
+      close: () => {
+        dbClosed++;
+      },
+      transaction: () => {
+        const tx: any = {
+          oncomplete: null,
+          onerror: null,
+          onabort: null,
+          objectStore: () => ({
+            get: () => {
+              const req: any = { onsuccess: null, onerror: null };
+              queueMicrotask(() => tx.onabort?.());
+              return req;
+            },
+          }),
+        };
+        return tx;
+      },
+    };
+    (globalThis as any).indexedDB = {
+      open: () => {
+        const req: any = { result: fakeDb, onupgradeneeded: null, onsuccess: null, onerror: null };
+        queueMicrotask(() => req.onsuccess?.());
+        return req;
+      },
+    };
+
+    try {
+      const engine = new XashClassicEngine();
+      const t0 = Date.now();
+      expect(await engine.loadAssetsFromCache()).toBeNull();
+      expect(Date.now() - t0).toBeLessThan(1500);
+      expect(dbClosed).toBe(1);
+
+      // 2. Calling destroy() while boot() is rehydrating drained assets must abort boot cleanly without throwing
+      (globalThis as any).indexedDB = undefined;
+      let resolveProbe!: (res: Response) => void;
+      globalThis.fetch = (() =>
+        new Promise<Response>((resolve) => {
+          resolveProbe = resolve;
+        })) as typeof fetch;
+
+      (engine as unknown as { assets: { meta: unknown; files: Map<string, Uint8Array> } | null }).assets = {
+        meta: {
+          sourceName: 'valve.zip',
+          byteLength: 1024,
+          fileCount: 5,
+          maps: ['de_dust2'],
+          hasDust2: true,
+          hasCstrike: true,
+          hasValve: true,
+          savedAt: Date.now(),
+        },
+        files: new Map(),
+      };
+      const fakeCanvas = { id: 'canvas' } as unknown as HTMLCanvasElement;
+      const bootPromise = engine.boot({
+        canvas: fakeCanvas,
+        engineBaseUrl: 'http://127.0.0.1:4174/',
+      });
+      await new Promise((r) => setTimeout(r, 10));
+      engine.destroy();
+      resolveProbe(new Response(null, { status: 404 }));
+      await expect(bootPromise).resolves.toBeUndefined();
+      expect(engine.isRunning()).toBe(false);
+    } finally {
+      (globalThis as any).indexedDB = origIdb;
+      globalThis.fetch = origFetch;
+    }
+  });
 });

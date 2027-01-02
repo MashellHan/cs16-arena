@@ -665,30 +665,35 @@ export function mountClassicApp(root: HTMLElement, engine: ClassicEnginePort): (
   }
 
   async function loadFromLocalArchive(): Promise<ClassicAssetMeta | null> {
-    if (state.isBusy) return null;
+    if (state.isBusy || disposed) return null;
     lastErrorMessage = null;
     state.isBusy = true;
     renderAssetStatus();
     try {
       const meta = await engine.loadAssetsFromUrl('game-assets/valve.zip');
+      if (disposed) return null;
       state.assetsMeta = meta;
-      state.selectedMap = pickDefaultMap(meta.maps);
+      const matched = meta.maps.find((m) => m.toLowerCase() === state.selectedMap.toLowerCase());
+      state.selectedMap = matched ?? pickDefaultMap(meta.maps);
       renderMapGroups();
       renderSummary();
       return meta;
     } catch (err) {
+      if (disposed) return null;
       const msg = err instanceof Error ? err.message : String(err);
       appendLog(`[Launcher] Failed loading local archive: ${msg}`);
       handleProgress({ stage: 'error', message: msg });
       return null;
     } finally {
-      state.isBusy = false;
-      renderAssetStatus();
+      if (!disposed) {
+        state.isBusy = false;
+        renderAssetStatus();
+      }
     }
   }
 
   async function handleStart(): Promise<void> {
-    if (state.isBusy) return;
+    if (state.isBusy || disposed) return;
     lastErrorMessage = null;
     engine.unlockAudio();
     state.isBusy = true;
@@ -697,6 +702,7 @@ export function mountClassicApp(root: HTMLElement, engine: ClassicEnginePort): (
     try {
       if (!state.assetsMeta && state.localArchiveReady) {
         const meta = await engine.loadAssetsFromUrl('game-assets/valve.zip');
+        if (disposed) return;
         state.assetsMeta = meta;
         const matched = meta.maps.find((m) => m.toLowerCase() === state.selectedMap.toLowerCase());
         state.selectedMap = matched ?? pickDefaultMap(meta.maps);
@@ -720,10 +726,15 @@ export function mountClassicApp(root: HTMLElement, engine: ClassicEnginePort): (
       };
 
       await engine.boot(cfg);
+      if (disposed) {
+        engine.destroy();
+        return;
+      }
       appendLog(`[Launcher] Engine booted on ${state.selectedMap} (bots=${state.botQuota}, diff=${state.botDifficulty}, solo=${state.soloVsBots ? '1vN' : 'balanced'})`);
       renderViewState();
       updatePointerLockUi();
     } catch (err) {
+      if (disposed) return;
       const msg = err instanceof Error ? err.message : String(err);
       appendLog(`[Launcher] Boot failed: ${msg}`);
       engine.destroy();
@@ -732,8 +743,10 @@ export function mountClassicApp(root: HTMLElement, engine: ClassicEnginePort): (
       renderViewState();
       handleProgress({ stage: 'error', message: `启动失败: ${msg}` });
     } finally {
-      state.isBusy = false;
-      renderAssetStatus();
+      if (!disposed) {
+        state.isBusy = false;
+        renderAssetStatus();
+      }
     }
   }
 
@@ -1165,6 +1178,10 @@ export function mountClassicApp(root: HTMLElement, engine: ClassicEnginePort): (
   return () => {
     disposed = true;
     probeRequestId++;
+    if (state.isRunning) {
+      engine.destroy();
+      state.isRunning = false;
+    }
     unsubStatus();
     unsubLog();
     window.removeEventListener('keydown', onKeyDown);
