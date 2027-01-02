@@ -262,9 +262,13 @@ export class BasicPhysicsEngine implements PhysicsEnginePort {
     actor.crouching = crouching;
     const actorHeight = crouching ? CROUCH_HEIGHT : STAND_HEIGHT;
 
-    // Normalize move input
-    let fwd = input.forward;
-    let str = input.strafe;
+    // Normalize move input (guard against non-finite axes or look angles)
+    let fwd = Number.isFinite(input.forward) ? input.forward : 0;
+    let str = Number.isFinite(input.strafe) ? input.strafe : 0;
+    const safeYaw = Number.isFinite(input.yaw) ? input.yaw : actor.yaw;
+    const safePitch = Number.isFinite(input.pitch)
+      ? Math.max(-1.48, Math.min(1.48, input.pitch))
+      : actor.pitch;
     const mag = Math.hypot(fwd, str);
     if (mag > 1) {
       fwd /= mag;
@@ -276,8 +280,8 @@ export class BasicPhysicsEngine implements PhysicsEnginePort {
     const baseSpeed = crouching ? 2.9 : input.walk ? 3.8 : 6.6;
     const targetSpeed = baseSpeed * weaponMult;
 
-    const sin = Math.sin(input.yaw);
-    const cos = Math.cos(input.yaw);
+    const sin = Math.sin(safeYaw);
+    const cos = Math.cos(safeYaw);
     const wishVx = (-sin * fwd + cos * str) * targetSpeed;
     const wishVz = (-cos * fwd - sin * str) * targetSpeed;
 
@@ -319,6 +323,8 @@ export class BasicPhysicsEngine implements PhysicsEnginePort {
     let nextX = prevX + actor.velocity.x * dt;
     let nextZ = prevZ + actor.velocity.z * dt;
     let nextY = actor.position.y;
+    const rawNextX = nextX;
+    const rawNextZ = nextZ;
 
     // Resolve X axis with step-up
     nextX = this.resolveAxisX(prevX, nextX, nextY, prevZ, actorHeight, actor.grounded, (stepY) => {
@@ -334,6 +340,14 @@ export class BasicPhysicsEngine implements PhysicsEnginePort {
     const { bounds } = this.map;
     nextX = Math.max(bounds.minX + 2 + ACTOR_RADIUS, Math.min(bounds.maxX - 2 - ACTOR_RADIUS, nextX));
     nextZ = Math.max(bounds.minZ + 2 + ACTOR_RADIUS, Math.min(bounds.maxZ - 2 - ACTOR_RADIUS, nextZ));
+
+    // Zero blocked horizontal velocity components so wall-blocked actors don't trigger phantom run footsteps/spread
+    if (Math.abs(nextX - rawNextX) > 1e-4) {
+      actor.velocity.x = 0;
+    }
+    if (Math.abs(nextZ - rawNextZ) > 1e-4) {
+      actor.velocity.z = 0;
+    }
 
     // Jump & gravity
     if (input.jump && actor.grounded) {
@@ -378,8 +392,8 @@ export class BasicPhysicsEngine implements PhysicsEnginePort {
     actor.position.x = nextX;
     actor.position.y = nextY;
     actor.position.z = nextZ;
-    actor.yaw = input.yaw;
-    actor.pitch = input.pitch;
+    actor.yaw = safeYaw;
+    actor.pitch = safePitch;
 
     // Footstep accumulation (silent when Shift walking or Ctrl crouching)
     const movedHoriz = Math.hypot(nextX - prevX, nextZ - prevZ);
@@ -469,12 +483,19 @@ export class BasicPhysicsEngine implements PhysicsEnginePort {
     ignoreActorId: string,
     actors: ActorState[]
   ): ExtendedRaycastHit {
-    const dirLen = Math.hypot(direction.x, direction.y, direction.z);
-    if (dirLen < 1e-8) {
+    const safeMaxDist = Number.isFinite(maxDist) ? Math.max(0, maxDist) : 0;
+    const validOrigin =
+      Number.isFinite(origin.x) && Number.isFinite(origin.y) && Number.isFinite(origin.z);
+    const validDir =
+      Number.isFinite(direction.x) &&
+      Number.isFinite(direction.y) &&
+      Number.isFinite(direction.z);
+    const dirLen = validDir ? Math.hypot(direction.x, direction.y, direction.z) : 0;
+    if (!validOrigin || !validDir || dirLen < 1e-8 || safeMaxDist <= 0) {
       return {
         hit: false,
-        distance: maxDist,
-        point: { ...origin },
+        distance: safeMaxDist,
+        point: validOrigin ? { ...origin } : { x: 0, y: 0, z: 0 },
         normal: { x: 0, y: 1, z: 0 },
       };
     }
@@ -508,7 +529,7 @@ export class BasicPhysicsEngine implements PhysicsEnginePort {
         c.maxY,
         c.maxZ
       );
-      if (res && res.tEnter <= maxDist && res.tExit > 0.02) {
+      if (res && res.tEnter <= safeMaxDist && res.tExit > 0.02) {
         worldHits.push({
           tEnter: res.tEnter,
           tExit: res.tExit,
@@ -522,7 +543,7 @@ export class BasicPhysicsEngine implements PhysicsEnginePort {
     // Ground plane y=0 check if looking downward
     if (dy < -1e-6 && origin.y > 0) {
       const tGround = -origin.y / dy;
-      if (tGround >= 0 && tGround <= maxDist) {
+      if (tGround >= 0 && tGround <= safeMaxDist) {
         worldHits.push({
           tEnter: tGround,
           tExit: tGround + 10,
@@ -536,7 +557,7 @@ export class BasicPhysicsEngine implements PhysicsEnginePort {
     worldHits.sort((a, b) => a.tEnter - b.tEnter);
 
     // Compute solid stopping distance & penetrable wall attenuation
-    let solidLimitDist = maxDist;
+    let solidLimitDist = safeMaxDist;
     let firstWallHit: WorldRayHit | null = null;
     const penZones: Array<{ tExit: number; scale: number; entryPoint: Vec3; colliderId: string }> = [];
     let currentScale = 1.0;
@@ -645,11 +666,11 @@ export class BasicPhysicsEngine implements PhysicsEnginePort {
 
     return {
       hit: false,
-      distance: maxDist,
+      distance: safeMaxDist,
       point: {
-        x: origin.x + dx * maxDist,
-        y: origin.y + dy * maxDist,
-        z: origin.z + dz * maxDist,
+        x: origin.x + dx * safeMaxDist,
+        y: origin.y + dy * safeMaxDist,
+        z: origin.z + dz * safeMaxDist,
       },
       normal: { x: 0, y: 1, z: 0 },
     };
@@ -761,10 +782,21 @@ export class BasicPhysicsEngine implements PhysicsEnginePort {
   }
 
   hasLineOfSight(from: Vec3, to: Vec3, smokes?: SmokeCloud[]): boolean {
+    if (
+      !Number.isFinite(from.x) ||
+      !Number.isFinite(from.y) ||
+      !Number.isFinite(from.z) ||
+      !Number.isFinite(to.x) ||
+      !Number.isFinite(to.y) ||
+      !Number.isFinite(to.z)
+    ) {
+      return false;
+    }
     const dx = to.x - from.x;
     const dy = to.y - from.y;
     const dz = to.z - from.z;
     const dist = Math.hypot(dx, dy, dz);
+    if (!Number.isFinite(dist)) return false;
     if (dist < 1e-4) return true;
     if (dist > 135) return false;
 
