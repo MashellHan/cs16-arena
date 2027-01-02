@@ -763,15 +763,22 @@ export class BotBrainManager {
       let closestId = aliveTs[0]?.id;
       let minD = Infinity;
       for (const t of aliveTs) {
-        const d = distXZ(t.position, ctx.bomb.droppedPosition);
+        const d = dist3(t.position, ctx.bomb.droppedPosition);
         if (d < minD) {
           minD = d;
           closestId = t.id;
         }
       }
       if (closestId === bot.id) {
-        if (minD < 10) return ctx.bomb.droppedPosition;
-        return this.followWaypointPath(bot, mem, this.findNearestWaypointId(ctx.bomb.droppedPosition, ctx.map.waypoints), ctx.map.waypoints);
+        if (minD < 10 && Math.abs(bot.position.y - ctx.bomb.droppedPosition.y) <= 2.2) {
+          return ctx.bomb.droppedPosition;
+        }
+        return this.followWaypointPath(
+          bot,
+          mem,
+          this.findNearestWaypointId(ctx.bomb.droppedPosition, ctx.map.waypoints),
+          ctx.map.waypoints
+        );
       }
     }
 
@@ -781,7 +788,8 @@ export class BotBrainManager {
       if (bot.team === 'CT') {
         const isDefuser = this.isDesignatedDefuser(bot, ctx.actors, ctx.bomb);
         const d = distXZ(bot.position, ctx.bomb.position);
-        if (isDefuser && d < 12) {
+        const dy = Math.abs(bot.position.y - ctx.bomb.position.y);
+        if (isDefuser && d < 12 && dy <= 2.2) {
           return ctx.bomb.position;
         }
         // Defuser or backup rotates to site
@@ -1011,7 +1019,7 @@ export class BotBrainManager {
     let closestId: string | null = null;
     let minD = Infinity;
     for (const ct of aliveCTs) {
-      const d = distXZ(ct.position, bomb.position);
+      const d = dist3(ct.position, bomb.position);
       if (d < minD) {
         minD = d;
         closestId = ct.id;
