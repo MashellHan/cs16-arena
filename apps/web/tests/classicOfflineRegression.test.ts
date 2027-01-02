@@ -788,4 +788,13 @@ describe('web-classic offline asset path & map catalog regression suite', () => 
       globalThis.fetch = origFetch;
     }
   });
+
+  it('rejects control/NUL asset paths and trims blank entries in classifyMap & pickDefaultMap', () => {
+    expect(normalizeGameAssetPath('cstrike/maps/de_dust2.bsp\0.txt')).toBeNull();
+    expect(normalizeGameAssetPath('cstrike/maps/de_dust2\n.bsp')).toBeNull();
+    expect(pickDefaultMap(['   ', '', ' cs_italy ', 'de_inferno'])).toBe('de_inferno');
+    expect(pickDefaultMap(['   ', '  '])).toBe('de_dust2');
+    expect(classifyMap('  de_dust2  ')).toMatchObject({ name: 'de_dust2', category: 'de' });
+    expect(classifyMap('   ')).toMatchObject({ name: 'de_dust2', category: 'de' });
+  });
 });
