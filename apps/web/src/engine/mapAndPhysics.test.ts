@@ -216,4 +216,62 @@ describe('DUST_ARENA_MAP & BasicPhysicsEngine', () => {
     expect(Number.isFinite(g.position.y)).toBe(true);
     expect(Number.isFinite(g.position.z)).toBe(true);
   });
+
+  it('guards non-finite movement/raycast/LOS inputs and zeroes velocity blocked by solid walls', () => {
+    const physics = new BasicPhysicsEngine();
+
+    // 1. Non-finite forward/strafe/yaw/pitch must not poison actor position, velocity, or look angles
+    const actor = makeActor('finite_guard', 'CT', 0, 0, -20, Math.PI);
+    physics.stepActorMovement(
+      actor,
+      {
+        ...IDLE,
+        forward: Number.NaN,
+        strafe: Number.POSITIVE_INFINITY,
+        yaw: Number.NaN,
+        pitch: Number.POSITIVE_INFINITY,
+      },
+      0.03
+    );
+    expect(Number.isFinite(actor.position.x)).toBe(true);
+    expect(Number.isFinite(actor.position.z)).toBe(true);
+    expect(Number.isFinite(actor.velocity.x)).toBe(true);
+    expect(Number.isFinite(actor.velocity.z)).toBe(true);
+    expect(actor.yaw).toBe(Math.PI);
+    expect(actor.pitch).toBe(0);
+
+    // 2. Pushing flush against north perimeter wall (z = -62) zeroes blocked Z velocity instead of keeping run speed
+    const wallPusher = makeActor('wall_pusher', 'CT', 0, 0, -61.5, 0);
+    for (let i = 0; i < 25; i++) {
+      physics.stepActorMovement(wallPusher, { ...IDLE, forward: 1, yaw: 0 }, 0.04);
+    }
+    expect(wallPusher.position.z).toBeGreaterThan(-62);
+    expect(wallPusher.velocity.z).toBe(0);
+
+    // 3. Non-finite raycast/LOS inputs return safe non-hitting/false results instead of NaN
+    const badRay = physics.raycastWorldAndActors(
+      { x: 0, y: 1.5, z: 0 },
+      { x: Number.NaN, y: 0, z: -1 },
+      50,
+      'shooter',
+      [actor]
+    );
+    expect(badRay.hit).toBe(false);
+    expect(Number.isFinite(badRay.point.x)).toBe(true);
+
+    const badDist = physics.raycastWorldAndActors(
+      { x: 0, y: 1.5, z: 0 },
+      { x: 0, y: 0, z: -1 },
+      Number.NaN,
+      'shooter',
+      [actor]
+    );
+    expect(badDist.hit).toBe(false);
+    expect(badDist.distance).toBe(0);
+
+    expect(physics.hasLineOfSight({ x: Number.NaN, y: 1.5, z: 0 }, { x: 0, y: 1.5, z: -5 })).toBe(false);
+    expect(physics.hasLineOfSight({ x: 0, y: 1.5, z: 0 }, { x: 0, y: Number.POSITIVE_INFINITY, z: -5 })).toBe(
+      false
+    );
+  });
 });
