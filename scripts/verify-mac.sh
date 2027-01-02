@@ -141,6 +141,18 @@ with urllib.request.urlopen(range_req, timeout=5) as r:
     assert "bytes 0-15/" in r.headers.get("Content-Range", ""), "Missing Content-Range header"
     print(f"OK Range bytes=0-15 -> 206 ({r.headers.get('Content-Range')})")
 
+# Verify suffix Range (bytes=-16) & query-string stripping on static files
+suffix_req = urllib.request.Request(
+    f"http://127.0.0.1:{port}/index.html?v=smoke123",
+    headers={"Range": "bytes=-16"},
+)
+with urllib.request.urlopen(suffix_req, timeout=5) as r:
+    assert r.status == 206, f"Expected 206 for suffix Range, got {r.status}"
+    tail = r.read()
+    assert len(tail) == 16, f"Expected 16 bytes for bytes=-16, got {len(tail)}"
+    assert tail == html.encode("utf-8")[-16:], "Suffix Range payload mismatch"
+    print(f"OK Suffix Range bytes=-16 (?v=smoke123) -> 206 ({r.headers.get('Content-Range')})")
+
 # Verify out-of-bounds Range returns 416 Range Not Satisfiable with Content-Range: bytes */<size>
 oob_req = urllib.request.Request(
     f"http://127.0.0.1:{port}/index.html",
