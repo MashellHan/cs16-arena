@@ -151,13 +151,23 @@ final class LocalStaticServer {
                 accumulated.append(data)
             }
 
+            if accumulated.count > 65536 {
+                self.sendResponse(
+                    status: "431 Request Header Fields Too Large",
+                    contentType: "text/plain; charset=utf-8",
+                    body: Data("Request Header Fields Too Large".utf8),
+                    on: connection
+                )
+                return
+            }
+
             if let headerEnd = accumulated.range(of: Data("\r\n\r\n".utf8)) {
                 let headerData = accumulated.subdata(in: accumulated.startIndex..<headerEnd.lowerBound)
                 self.processRequestHeader(headerData, on: connection)
                 return
             }
 
-            if isComplete || accumulated.count > 65536 {
+            if isComplete {
                 self.sendResponse(status: "400 Bad Request", contentType: "text/plain; charset=utf-8", body: Data("Bad Request".utf8), on: connection)
                 return
             }
@@ -174,7 +184,7 @@ final class LocalStaticServer {
         }
 
         let parts = firstLine.split(separator: " ")
-        guard parts.count >= 2 else {
+        guard parts.count >= 3, parts[2].uppercased().hasPrefix("HTTP/") else {
             sendResponse(status: "400 Bad Request", contentType: "text/plain; charset=utf-8", body: Data("Bad Request".utf8), on: connection)
             return
         }
@@ -194,7 +204,7 @@ final class LocalStaticServer {
         let isHead = method == "HEAD"
         let rawTarget = String(parts[1])
         let pathOnly = rawTarget.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? "/"
-        guard let decodedPath = pathOnly.removingPercentEncoding else {
+        guard let decodedPath = pathOnly.removingPercentEncoding, !decodedPath.contains("\0") else {
             sendResponse(status: "400 Bad Request", contentType: "text/plain; charset=utf-8", body: Data("Bad Request".utf8), suppressBody: isHead, on: connection)
             return
         }
