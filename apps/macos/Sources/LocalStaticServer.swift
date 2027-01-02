@@ -152,10 +152,14 @@ final class LocalStaticServer {
             }
 
             if accumulated.count > 65536 {
+                let isHead = String(data: accumulated.prefix(8), encoding: .utf8)?
+                    .uppercased()
+                    .hasPrefix("HEAD ") ?? false
                 self.sendResponse(
                     status: "431 Request Header Fields Too Large",
                     contentType: "text/plain; charset=utf-8",
                     body: Data("Request Header Fields Too Large".utf8),
+                    suppressBody: isHead,
                     on: connection
                 )
                 return
@@ -204,8 +208,17 @@ final class LocalStaticServer {
         let isHead = method == "HEAD"
         let rawTarget = String(parts[1])
         let pathOnly = rawTarget.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? "/"
-        guard let decodedPath = pathOnly.removingPercentEncoding, !decodedPath.contains("\0") else {
+        guard let decodedPath = pathOnly.removingPercentEncoding,
+              !decodedPath.contains("\0"),
+              !decodedPath.contains("\\") else {
             sendResponse(status: "400 Bad Request", contentType: "text/plain; charset=utf-8", body: Data("Bad Request".utf8), suppressBody: isHead, on: connection)
+            return
+        }
+
+        // Reject any explicit parent-directory traversal segment before path standardization or SPA fallback
+        let pathSegments = decodedPath.split(separator: "/")
+        if pathSegments.contains("..") {
+            sendResponse(status: "403 Forbidden", contentType: "text/plain; charset=utf-8", body: Data("Forbidden".utf8), suppressBody: isHead, on: connection)
             return
         }
 
