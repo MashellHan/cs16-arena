@@ -198,4 +198,70 @@ describe('V2 Visual Fidelity & Asset Contracts', () => {
     expect(fakeSet.smoke.dispose).toHaveBeenCalledTimes(1);
     expect(fakeSet.sky.dispose).toHaveBeenCalledTimes(1);
   });
+
+  it('reuses and disposes viewmodel C4 LED/flash materials, guards non-finite update dt, and resets rig arms on respawn', () => {
+    const vm = new FirstPersonViewmodel();
+    vm.setWeapon('c4', false);
+    const c4LedMat = (vm as unknown as { c4LedMat: THREE.MeshBasicMaterial }).c4LedMat;
+    const flashMat = (vm as unknown as { flashMat: THREE.MeshBasicMaterial }).flashMat;
+    const flashCoreMat = (vm as unknown as { flashCoreMat: THREE.MeshBasicMaterial }).flashCoreMat;
+    const ledSpy = vi.spyOn(c4LedMat, 'dispose');
+    const flashSpy = vi.spyOn(flashMat, 'dispose');
+    const coreSpy = vi.spyOn(flashCoreMat, 'dispose');
+
+    // Non-finite dt/speed must never poison weaponAnchor coordinates
+    vm.update(Number.NaN, Number.POSITIVE_INFINITY, true, false);
+    vm.update(0.016, Number.NaN, true, false);
+    expect(Number.isFinite(vm.root.children[0].position.x)).toBe(true);
+    expect(Number.isFinite(vm.root.children[0].position.y)).toBe(true);
+
+    vm.dispose();
+    expect(ledSpy).toHaveBeenCalledTimes(1);
+    expect(flashSpy).toHaveBeenCalledTimes(1);
+    expect(coreSpy).toHaveBeenCalledTimes(1);
+
+    // CharacterRig: dying splays armL/armR.rotation.z; respawning next round must reset arm z rotations to 0
+    const rig = createCharacterRig('T');
+    const actor: ActorState = {
+      id: 't_bot_respawn',
+      name: 'T Bot',
+      team: 'T',
+      isPlayer: false,
+      alive: false,
+      hp: 0,
+      armor: 0,
+      hasHelmet: false,
+      hasDefuseKit: false,
+      money: 800,
+      kills: 0,
+      deaths: 1,
+      assists: 0,
+      position: { x: 0, y: 0, z: 0 },
+      velocity: { x: 0, y: 0, z: 0 },
+      yaw: 0,
+      pitch: 0,
+      crouching: false,
+      grounded: true,
+      activeSlot: 2,
+      previousSlot: 3,
+      weapons: { 2: { id: 'glock', ammoInMag: 20, ammoReserve: 120 } },
+      reloadingUntil: 0,
+      nextFireAt: 0,
+      scopeLevel: 0,
+      flashBlindUntil: 0,
+      recoilShots: 0,
+      lastShotAt: 0,
+    };
+
+    updateCharacterRig(rig, actor, 0.5);
+    expect(Math.abs(rig.armL.rotation.z)).toBeGreaterThan(0.2);
+    expect(Math.abs(rig.armR.rotation.z)).toBeGreaterThan(0.2);
+
+    actor.alive = true;
+    actor.hp = 100;
+    updateCharacterRig(rig, actor, 1 / 60);
+    expect(rig.armL.rotation.z).toBe(0);
+    expect(rig.armR.rotation.z).toBe(0);
+    expect(rig.deathBlend).toBe(0);
+  });
 });
