@@ -63,6 +63,9 @@ export class FirstPersonViewmodel {
   private brassMat: THREE.MeshStandardMaterial;
   private sightDotMat: THREE.MeshBasicMaterial;
   private scopeGlassMat: THREE.MeshStandardMaterial;
+  private c4LedMat: THREE.MeshBasicMaterial;
+  private flashMat: THREE.MeshBasicMaterial;
+  private flashCoreMat: THREE.MeshBasicMaterial;
 
   // Animation state
   private drawProgress = 1;
@@ -160,19 +163,20 @@ export class FirstPersonViewmodel {
       metalness: 0.9,
       roughness: 0.08,
     });
+    this.c4LedMat = new THREE.MeshBasicMaterial({ color: 0xff2222 });
 
     this.root.add(this.weaponAnchor);
 
     // 3-plane star muzzle flash
     this.muzzleFlash = new THREE.Group();
-    const flashMat = new THREE.MeshBasicMaterial({
+    this.flashMat = new THREE.MeshBasicMaterial({
       color: 0xffcf58,
       transparent: true,
       opacity: 0.92,
       depthWrite: false,
       side: THREE.DoubleSide,
     });
-    const coreMat = new THREE.MeshBasicMaterial({
+    this.flashCoreMat = new THREE.MeshBasicMaterial({
       color: 0xfff5c0,
       transparent: true,
       opacity: 0.95,
@@ -180,11 +184,11 @@ export class FirstPersonViewmodel {
       side: THREE.DoubleSide,
     });
     for (let i = 0; i < 3; i++) {
-      const p = new THREE.Mesh(new THREE.PlaneGeometry(0.16, 0.16), flashMat);
+      const p = new THREE.Mesh(new THREE.PlaneGeometry(0.16, 0.16), this.flashMat);
       p.rotation.z = (i * Math.PI) / 3;
       this.muzzleFlash.add(p);
     }
-    const core = new THREE.Mesh(new THREE.PlaneGeometry(0.08, 0.08), coreMat);
+    const core = new THREE.Mesh(new THREE.PlaneGeometry(0.08, 0.08), this.flashCoreMat);
     this.muzzleFlash.add(core);
     this.muzzleFlash.visible = false;
     this.weaponAnchor.add(this.muzzleFlash);
@@ -267,10 +271,14 @@ export class FirstPersonViewmodel {
       this.muzzleFlash.visible = false;
       return;
     }
+    if (!Number.isFinite(dt) || dt <= 0) {
+      return;
+    }
+    const safeSpeed = Number.isFinite(moveSpeed) ? Math.max(0, moveSpeed) : 0;
 
     this.idlePhase += dt * 1.9;
-    if (grounded && moveSpeed > 0.4) {
-      this.walkPhase += dt * (4.8 + moveSpeed * 1.35);
+    if (grounded && safeSpeed > 0.4) {
+      this.walkPhase += dt * (4.8 + safeSpeed * 1.35);
     }
 
     this.drawProgress = Math.min(1, this.drawProgress + dt * 4.4);
@@ -297,7 +305,7 @@ export class FirstPersonViewmodel {
     }
 
     const drawOffset = (1 - this.drawProgress) * (1 - this.drawProgress);
-    const bobAmount = grounded ? Math.min(1, moveSpeed / 6.5) * 0.013 : 0;
+    const bobAmount = grounded ? Math.min(1, safeSpeed / 6.5) * 0.013 : 0;
     const bobX = Math.cos(this.walkPhase * 0.5) * bobAmount;
     const bobY = Math.abs(Math.sin(this.walkPhase)) * bobAmount * 0.85;
     const idleY = Math.sin(this.idlePhase) * 0.0025;
@@ -349,6 +357,9 @@ export class FirstPersonViewmodel {
       this.brassMat,
       this.sightDotMat,
       this.scopeGlassMat,
+      this.c4LedMat,
+      this.flashMat,
+      this.flashCoreMat,
     ];
     for (const m of mats) m.dispose();
   }
@@ -805,7 +816,7 @@ export class FirstPersonViewmodel {
       screen.position.set(-0.02, 0.038, -0.125);
       const led = new THREE.Mesh(
         new THREE.SphereGeometry(0.01, 8, 8),
-        new THREE.MeshBasicMaterial({ color: 0xff2222 })
+        this.c4LedMat
       );
       led.position.set(0.025, 0.042, -0.13);
       c4Led = led;

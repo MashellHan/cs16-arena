@@ -288,7 +288,10 @@ export function updateCharacterRig(
 
     if (!rig.wasAlive) {
       rig.deathBlend = 0;
+      rig.hitFlinch = 0;
+      rig.recoilFlinch = 0;
       rig.lastHp = actor.hp;
+      rig.lastShotAt = actor.lastShotAt;
     }
     rig.wasAlive = true;
     rig.root.visible = true;
@@ -325,6 +328,8 @@ export function updateCharacterRig(
 
     rig.armR.rotation.x = actor.pitch * 0.72 + rig.recoilFlinch * 0.14;
     rig.armL.rotation.x = actor.pitch * 0.72 + rig.recoilFlinch * 0.1;
+    rig.armL.rotation.z = 0;
+    rig.armR.rotation.z = 0;
   } else {
     rig.wasAlive = false;
     rig.deathBlend = Math.min(1, rig.deathBlend + dt * 4.5);
