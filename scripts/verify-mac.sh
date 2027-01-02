@@ -173,6 +173,31 @@ try:
 except urllib.error.HTTPError as e:
     assert e.code in (400, 403, 404), f"Unexpected traversal status: {e.code}"
     print(f"OK path traversal blocked -> HTTP {e.code}")
+
+# Verify extensionless '..' traversal is explicitly rejected with 403 (not SPA fallback 200)
+try:
+    urllib.request.urlopen(f"http://127.0.0.1:{port}/sub/%2e%2e/secret", timeout=5)
+    raise AssertionError("Extensionless '..' traversal unexpectedly succeeded")
+except urllib.error.HTTPError as e:
+    assert e.code == 403, f"Expected 403 for extensionless '..' traversal, got {e.code}"
+    print(f"OK extensionless '..' traversal blocked -> HTTP {e.code}")
+
+# Verify NUL byte in percent-encoded path returns 400 Bad Request
+try:
+    urllib.request.urlopen(f"http://127.0.0.1:{port}/index.html%00.txt", timeout=5)
+    raise AssertionError("NUL byte path unexpectedly succeeded")
+except urllib.error.HTTPError as e:
+    assert e.code == 400, f"Expected 400 for NUL byte path, got {e.code}"
+    print(f"OK NUL path rejected -> HTTP {e.code}")
+
+# Verify oversized request headers (>64 KiB) return 431 Request Header Fields Too Large
+import socket
+with socket.create_connection(("127.0.0.1", port), timeout=5) as sock:
+    oversized = b"GET /index.html HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Pad: " + (b"A" * 70000) + b"\r\n\r\n"
+    sock.sendall(oversized)
+    resp = sock.recv(512).decode("utf-8", errors="replace")
+    assert resp.startswith("HTTP/1.1 431"), f"Expected HTTP 431 for oversized headers, got: {resp[:80]!r}"
+    print("OK oversized headers (>64KiB) -> HTTP 431")
 PY
 
 echo "macOS App smoke verification PASSED."
