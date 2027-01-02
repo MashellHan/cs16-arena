@@ -318,8 +318,18 @@ const BUY_CATEGORIES: BuyCategory[] = [
   },
 ];
 
-function formatClock(sec: number): string {
-  const s = Math.max(0, Math.ceil(sec));
+export function escapeHudHtml(raw: string): string {
+  return raw
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+export function formatClock(sec: number): string {
+  const safeSec = Number.isFinite(sec) ? sec : 0;
+  const s = Math.max(0, Math.ceil(safeSec));
   const m = Math.floor(s / 60);
   const rem = s % 60;
   return `${m}:${rem < 10 ? '0' : ''}${rem}`;
@@ -873,6 +883,7 @@ export class GameHud implements HudPort {
           ? Math.max(0, snapshot.settings.freezeTimeSec - snapshot.phaseTimeRemainingSec)
           : 0;
     } else if (
+      Number.isFinite(nowSec) &&
       this.prevBrowserNowSec !== null &&
       snapshot.phase !== 'LOBBY' &&
       snapshot.phase !== 'MATCH_END'
@@ -880,7 +891,9 @@ export class GameHud implements HudPort {
       const dt = Math.min(0.05, Math.max(0.001, nowSec - this.prevBrowserNowSec));
       this.simClockSec += dt;
     }
-    this.prevBrowserNowSec = nowSec;
+    if (Number.isFinite(nowSec)) {
+      this.prevBrowserNowSec = nowSec;
+    }
     this.prevPhase = snapshot.phase;
     this.prevPhaseRemaining = snapshot.phaseTimeRemainingSec;
 
@@ -991,7 +1004,7 @@ export class GameHud implements HudPort {
         const vClass = e.victimTeam === 'CT' ? 'cs-ct-text' : 'cs-t-text';
         const wSvg = renderWeaponSvg(e.weaponId, 'cs-kf-weapon-svg');
         const hs = e.headshot ? HUD_ICONS.headshot : '';
-        return `<div class="cs-kf-item"><span class="${kClass}">${e.killerName}</span>${wSvg}${hs}<span class="${vClass}">${e.victimName}</span></div>`;
+        return `<div class="cs-kf-item"><span class="${kClass}">${escapeHudHtml(e.killerName)}</span>${wSvg}${hs}<span class="${vClass}">${escapeHudHtml(e.victimName)}</span></div>`;
       })
       .join('');
   }
@@ -1352,7 +1365,7 @@ export class GameHud implements HudPort {
     const moneyEl = this.root?.querySelector('#buy-money');
     if (moneyEl) moneyEl.textContent = `$ ${player.money}`;
 
-    const ammoKey = `${player.weapons[1]?.id ?? ''}:${player.weapons[1]?.ammoReserve ?? 0}|${player.weapons[2]?.id ?? ''}:${player.weapons[2]?.ammoReserve ?? 0}`;
+    const ammoKey = `${player.weapons[1]?.id ?? ''}:${player.weapons[1]?.ammoInMag ?? 0}/${player.weapons[1]?.ammoReserve ?? 0}|${player.weapons[2]?.id ?? ''}:${player.weapons[2]?.ammoInMag ?? 0}/${player.weapons[2]?.ammoReserve ?? 0}`;
     const key = `${player.team}_${player.money}_${player.armor}_${player.hasHelmet}_${player.hasDefuseKit}_${ammoKey}_${this.selectedBuyCat}_${this.buyKeyStep}_${this.previewEntry.label}`;
     if (key === this.lastBuyRenderKey) return;
     this.lastBuyRenderKey = key;
@@ -1481,7 +1494,7 @@ export class GameHud implements HudPort {
           if (a.hasDefuseKit) tags.push('KIT');
           const ping = a.isPlayer ? '5' : 'BOT';
           return `<tr class="${a.isPlayer ? 'cs-sb-me' : ''}">
-            <td style="color:${color};font-weight:${a.isPlayer ? '700' : '500'};">${a.name}${a.isPlayer ? ' (YOU)' : ''}</td>
+            <td style="color:${color};font-weight:${a.isPlayer ? '700' : '500'};">${escapeHudHtml(a.name)}${a.isPlayer ? ' (YOU)' : ''}</td>
             <td>${tags.join(' • ')}</td>
             <td>${a.kills}</td>
             <td>${a.deaths}</td>
@@ -1537,7 +1550,7 @@ export class GameHud implements HudPort {
         .map(
           (a) =>
             `<div style="display:flex;justify-content:space-between;padding:3px 0;border-bottom:1px solid rgba(255,255,255,0.08);">
-              <span class="${a.team === 'CT' ? 'cs-ct-text' : 'cs-t-text'}">${a.name}${a.isPlayer ? ' (YOU)' : ''}</span>
+              <span class="${a.team === 'CT' ? 'cs-ct-text' : 'cs-t-text'}">${escapeHudHtml(a.name)}${a.isPlayer ? ' (YOU)' : ''}</span>
               <span>${a.kills} K / ${a.deaths} D</span>
             </div>`
         )
