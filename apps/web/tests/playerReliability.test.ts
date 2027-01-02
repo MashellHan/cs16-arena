@@ -3,7 +3,7 @@ import { InputController } from '../src/input/inputController';
 import { SynthAudioEngine } from '../src/audio/soundEngine';
 import { computeReloadAnimDuration } from '../src/engine/renderer';
 import { HUD_CSS } from '../src/ui/hudStyles';
-import { getEffectiveBuyEntryPrice } from '../src/ui/hud';
+import { escapeHudHtml, formatClock, getEffectiveBuyEntryPrice } from '../src/ui/hud';
 
 class FakeEventTarget {
   private listeners = new Map<string, Set<(ev: any) => void>>();
@@ -274,6 +274,15 @@ describe('SynthAudioEngine unlock & mute reliability', () => {
         }
       )
     ).toEqual({ price: 3100, disabledReason: null });
+
+    // HTML escaping & clock formatting must sanitize untrusted names and non-finite timers
+    expect(escapeHudHtml(`<img src=x onerror="alert('xss')">&`)).toBe(
+      '&lt;img src=x onerror=&quot;alert(&#39;xss&#39;)&quot;&gt;&amp;'
+    );
+    expect(formatClock(Number.NaN)).toBe('0:00');
+    expect(formatClock(Number.POSITIVE_INFINITY)).toBe('0:00');
+    expect(formatClock(-5)).toBe('0:00');
+    expect(formatClock(65.1)).toBe('1:06');
   });
 
   it('disconnects transient Web Audio nodes on ended and guards non-finite spatial inputs', async () => {
