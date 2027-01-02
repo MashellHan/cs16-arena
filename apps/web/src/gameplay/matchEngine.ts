@@ -1490,6 +1490,7 @@ export class MatchEngine implements GameplayPort {
             currentDefuser.money + ECONOMY_RULES.defuseBonus
           );
           bomb.defusingActorId = null;
+          bomb.defuseProgress = 0;
           callbacks.onSound({ type: 'bomb_defused', position: bomb.position, volume: 0.85 });
           this.endRound(
             'CT',
@@ -1657,6 +1658,10 @@ export class MatchEngine implements GameplayPort {
     this.snapshot.phaseTimeRemainingSec = 5.0;
     this.snapshot.winnerTeam = winner;
     this.snapshot.roundEndReason = reason;
+    this.snapshot.bomb.plantingActorId = null;
+    this.snapshot.bomb.plantProgress = 0;
+    this.snapshot.bomb.defusingActorId = null;
+    this.snapshot.bomb.defuseProgress = 0;
     this.snapshot.radioBanner = { text: reason, until: this.nowSec + 4.5 };
     callbacks.onSound({ type: soundType, volume: 0.85 });
   }

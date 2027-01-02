@@ -609,4 +609,102 @@ describe('MatchEngine state-machine boundary fixes', () => {
     expect(snap.bomb.defusingActorId).toBe(ctBot.id);
     expect(snap.bomb.defuseProgress).toBeGreaterThan(0);
   });
+
+  it('resets C4 plant/defuse progress on round end and routes elevated C4 defusers via waypoints', () => {
+    const physics = new BasicPhysicsEngine();
+    const map = physics.getMap();
+    const siteA = map.bombSites.find((s) => s.id === 'A')!;
+    const engine = new MatchEngine(physics);
+
+    // 1. Ending a LIVE round mid-plant (e.g. round timer expiry) must zero plantingActorId & plantProgress
+    engine.startMatch({
+      playerTeam: 'T',
+      botsPerTeam: 1,
+      maxRounds: 4,
+      freezeTimeSec: 0.05,
+      roundTimeSec: 5,
+    });
+    engine.tick(0.1, makeInput(), noopCallbacks);
+
+    const snap = engine.getSnapshot();
+    const tPlayer = snap.actors.find((a) => a.isPlayer)!;
+    const ctBot = snap.actors.find((a) => a.team === 'CT')!;
+    ctBot.position = { x: -45, y: 0, z: -50 };
+    tPlayer.weapons[4] = { id: 'c4', ammoInMag: 1, ammoReserve: 0 };
+    snap.bomb.carrierId = tPlayer.id;
+    engine.selectSlot(4);
+    tPlayer.position = { ...siteA.center };
+    tPlayer.velocity = { x: 0, y: 0, z: 0 };
+    tPlayer.grounded = true;
+
+    engine.tick(0.2, makeInput({ fire: true }), noopCallbacks);
+    expect(snap.bomb.plantingActorId).toBe(tPlayer.id);
+    expect(snap.bomb.plantProgress).toBeGreaterThan(0);
+
+    // Expire round timer while player is still mid-plant -> endRound clears plant progress
+    snap.phaseTimeRemainingSec = 0.02;
+    engine.tick(0.05, makeInput({ fire: true }), noopCallbacks);
+    expect(snap.phase).toBe('ROUND_END');
+    expect(snap.bomb.plantingActorId).toBeNull();
+    expect(snap.bomb.plantProgress).toBe(0);
+    expect(snap.bomb.defusingActorId).toBeNull();
+    expect(snap.bomb.defuseProgress).toBe(0);
+
+    // 2. Completing full kit defuse must also reset defuseProgress to 0 on ROUND_END
+    engine.startMatch({ playerTeam: 'CT', botsPerTeam: 1, maxRounds: 4, freezeTimeSec: 0.05 });
+    engine.tick(0.1, makeInput(), noopCallbacks);
+    const snap2 = engine.getSnapshot();
+    const ct2 = snap2.actors.find((a) => a.isPlayer)!;
+    const t2 = snap2.actors.find((a) => a.team === 'T')!;
+    ct2.hasDefuseKit = true;
+    ct2.position = { ...siteA.center };
+    t2.position = { x: -45, y: 0, z: 50 };
+    snap2.phase = 'BOMB_PLANTED';
+    snap2.phaseTimeRemainingSec = 30;
+    snap2.bomb.planted = true;
+    snap2.bomb.site = 'A';
+    snap2.bomb.position = { ...siteA.center };
+    for (let i = 0; i < 110; i++) {
+      engine.tick(0.05, makeInput({ use: true }), noopCallbacks);
+      if (engine.getSnapshot().phase === 'ROUND_END') break;
+    }
+    expect(engine.getSnapshot().phase).toBe('ROUND_END');
+    expect(snap2.bomb.defusingActorId).toBeNull();
+    expect(snap2.bomb.defuseProgress).toBe(0);
+
+    // 3. CT bot below an elevated C4 (dy = 3.0 > 2.2) within 12m XZ must route via waypoints rather than beelining directly into the wall/deck
+    const brain = new BotBrainManager();
+    const ctLow = { ...ct2, id: 'ct_low', isPlayer: false, alive: true, hp: 100, position: { x: siteA.center.x - 4, y: 0, z: siteA.center.z + 5 } };
+    const tFar = { ...t2, id: 't_far', isPlayer: false, alive: true, hp: 100, position: { x: -45, y: 0, z: 50 } };
+    brain.resetForRound(1, [ctLow, tFar], map);
+    const goal = (
+      brain as unknown as {
+        computeMoveGoal: (bot: typeof ctLow, mem: unknown, ctx: unknown) => { x: number; y: number; z: number } | null;
+        memories: Map<string, unknown>;
+      }
+    ).computeMoveGoal(ctLow, (brain as unknown as { memories: Map<string, unknown> }).memories.get(ctLow.id), {
+      phase: 'BOMB_PLANTED',
+      roundNumber: 1,
+      difficulty: 'normal',
+      nowSec: 10,
+      dt: 0.05,
+      actors: [ctLow, tFar],
+      bomb: {
+        ...snap2.bomb,
+        planted: true,
+        site: 'A',
+        position: { x: siteA.center.x, y: 3.0, z: siteA.center.z },
+      },
+      smokes: [],
+      physics,
+      map,
+      buyCallbacks: {
+        buyWeaponForActor: () => false,
+        buyEquipmentForActor: () => false,
+        selectSlotForActor: () => {},
+      },
+    });
+    expect(goal).not.toBeNull();
+    expect(goal!.y).not.toBe(3.0);
+  });
 });
